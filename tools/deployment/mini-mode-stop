@@ -1,0 +1,24 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -eu
+directory='@MODE_DIRECTORY@'
+[ "$(id -u)" = 0 ] || exit 1
+case "${1:-}" in start) exit 0;;stop) ;;*) exit 2;;esac
+: >/tmp/openmini-shutdown
+if [ ! -f /tmp/openmini-control/controller.pid ];then
+    # Emergency restore selects stock startup. Its original rcK handlers retain
+    # responsibility for stock when this controller is no longer running.
+    [ "$(busybox md5sum /userdata/run.sh | busybox awk '{print $1}')" = '@ORIGINAL_RUN_MD5@' ] || exit 1
+    for entry in /proc/[0-9]*/exe;do
+        target=$(busybox readlink "$entry" 2>/dev/null) || continue
+        case "$target" in /userdata/fw-recovery-*/bilbo) exit 1;;esac
+    done
+    exit 0
+fi
+sh "$directory/mode-control.sh" stop
+# A joined controller must not leave an unrecorded hardware owner.
+for entry in /proc/[0-9]*/exe;do
+    target=$(busybox readlink "$entry" 2>/dev/null) || continue
+    case "$target" in /userdata/bin/bilbo|'/userdata/bin/bilbo (deleted)'|/userdata/fw-recovery-*/bilbo)
+        echo 'Hardware owner remains after shutdown';exit 1;;esac
+done

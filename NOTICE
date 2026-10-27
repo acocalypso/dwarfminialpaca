@@ -1,0 +1,12 @@
+DWARF Mini Alpaca
+
+Derived from the native Alpaca runtime and deployment tools in:
+https://github.com/acocalypso/dwarfcustomfirmware
+Source baseline: 36abacd (2026-10-27).
+
+The original GPL-3.0-or-later license and SPDX notices are retained.
+Shared device/controller code is maintained here for native Alpaca operation.
+DWARFLAB names identify compatible hardware and the official application.
+
+The ASCOM interface registry in src/alpaca_contract.c carries its original
+MIT license and ASCOM Initiative attribution in that source file.
