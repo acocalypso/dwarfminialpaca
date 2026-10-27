@@ -115,6 +115,11 @@ a reference is missing. Temperature compensation and a microns-per-step value
 are not advertised. NINA may perform its own image-based autofocus using Move.
 These asynchronous operations follow the [ASCOM focuser interface](https://www.ascom-standards.org/newdocs/focuser.html).
 
+On a healthy Mini running 1.1.4.19, short moves in both directions, an interrupted
+move using Halt, invalid-target rejection and reconnect passed with real MCU
+position feedback. NINA 3.2 connected and moved from position 33 to 35 and back
+to 33. Full-range travel and an image-based autofocus curve remain unverified.
+
 `--mini-focuser-readonly` preserves the mechanically damaged unit's telemetry
 without motion, homing or autofocus. The deployment modes are mutually exclusive.
 
@@ -123,3 +128,12 @@ without motion, homing or autofocus. The deployment modes are mutually exclusive
 Select these devices in NINA's Alpaca chooser or configure the Mini's address and
 port 11111. Finish operations and disconnect before changing modes. Reconnect
 after mode/network changes; a fresh mount connection needs a new pointing sync.
+
+On Windows PCs with VPN or virtual network adapters, a client can broadcast
+discovery through an interface that cannot reach the Mini. Direct discovery on
+the LAN and USB interfaces was verified; the NINA check on such a PC required a
+temporary discovery response from the Mini to the client's listening socket.
+That diagnostic helper is not installed as a service or included in the runtime.
+If discovery misses the Mini, use a client supporting an explicit address, or
+check which interface carries its discovery broadcast. Saved device entries can
+connect directly once the Mini has been discovered.

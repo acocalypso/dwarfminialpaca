@@ -8,7 +8,9 @@ repeated installed boots and restoration of the original stock startup.
 On a separate, previously unmodified Mini, installation, stock startup,
 stock/Alpaca round trips, physical camera connection, Bayer metadata and CPU
 temperature passed. USB Telnet support also survived a power-controller reboot.
-Movement, image capture and removal on that second unit have not been tested.
+Native focuser movement, Halt, position feedback and reconnect also passed on
+that second unit, including a short move and return through NINA 3.2.
+Mount movement, image capture and removal on that second unit have not been tested.
 No pre-existing root login is needed for uploading. Python 3.10+ is sufficient;
 the upload tool uses only the standard library.
 
@@ -41,8 +43,11 @@ site/time input, short manual movements on both axes and optical Dark/Astro
 filter response passed on 1.1.4.19. On-sky slew accuracy and EQ/TPPA remain
 unverified. Healthy units can opt into native absolute focuser movement with
 `--focuser-motion` when building the kit. Without that flag, this installer omits
-the physical focuser provider. Do not enable motion on a damaged unit. The new
-provider passes local fault/lifecycle tests; hardware acceptance is pending.
+the physical focuser provider. Do not enable motion on a damaged unit. Local
+fault/lifecycle tests and short hardware moves in both directions passed.
+An interrupted move stopped before its target, and reconnect preserved the
+measured position. Full-range travel and an image-based autofocus curve remain
+unverified.
 
 The official 1.1.4.19 archive changes `mcu/motor.bin` compared with 1.1.4.4.
 An unchanged inner updater does not prove unchanged motor protocol or behavior.
