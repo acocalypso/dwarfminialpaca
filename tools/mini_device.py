@@ -17,7 +17,11 @@ COMMANDS={
     'power-restart':'sh /userdata/openmini/reboot.sh --execute',
 }
 RECOVERY_STATUS=r'''set -eu
-[ "$(busybox md5sum /userdata/bin/bilbo | busybox awk '{print $1}')" = 558770715b26a9112d73d8eff2154242 ]
+case "$(busybox md5sum /userdata/bin/bilbo | busybox awk '{print $1}')" in
+ 558770715b26a9112d73d8eff2154242) echo 'Official baseline: 1.1.4.4';;
+ 1bf16ed5f3fca85732caec7ba21ca9a1) echo 'Official baseline: 1.1.4.19';;
+ *) echo 'Unrecognized official Bilbo bytes';exit 1;;
+esac
 if [ "$(busybox md5sum /userdata/run.sh | busybox awk '{print $1}')" = "$(busybox md5sum /userdata/openmini/run.sh.original | busybox awk '{print $1}')" ]; then
  echo 'Official Bilbo bytes and original startup verified.'
 else

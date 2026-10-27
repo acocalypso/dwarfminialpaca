@@ -119,13 +119,14 @@ def main():
     candidate_parser=sub.add_parser('stage-candidate',help='Upload a new immutable ARM runtime, without running it')
     candidate_parser.add_argument('--binary',required=True,type=Path);candidate_parser.add_argument('--device-path',required=True)
     candidate_parser.add_argument('--config',type=Path,default=ROOT/'.local/device.json')
+    candidate_parser.add_argument('--baseline',choices=sorted(STOCK_MD5),default='1.1.4.4')
     candidate_parser.add_argument('--execute',action='store_true')
     a=p.parse_args()
     if a.action=='render':
         print(json.dumps(render(a.run_sh,a.candidate,a.candidate_md5,a.output,a.device_directory,a.binary_directory,a.directions,a.travel,a.time_server,a.mount_mode,a.baseline,not a.without_focuser),indent=2))
     else:
         if not a.execute:p.error('Staging writes device files; add --execute intentionally')
-        if a.action=='stage-candidate':report=stage_candidate(a.binary,a.device_path,a.config)
+        if a.action=='stage-candidate':report=stage_candidate(a.binary,a.device_path,a.config,a.baseline)
         elif a.action=='activate':report=activate(a.bundle,a.config)
         else:report=stage(a.bundle,a.config,verify_only=a.action=='verify-staged')
         print(json.dumps(report,indent=2))
@@ -158,7 +159,8 @@ def verify_readback(data,manifest):
             if hashlib.sha256(stream.read()).hexdigest()!=manifest['files'][member.name]:
                 raise ValueError('Staged checksum mismatch: '+member.name)
 
-def stage_candidate(binary,device_path,config_path):
+def stage_candidate(binary,device_path,config_path,baseline='1.1.4.4'):
+    if baseline not in STOCK_MD5:raise ValueError('Unsupported stock baseline')
     if not re.fullmatch(r'/userdata/fw-recovery-[A-Za-z0-9_-]+/[A-Za-z0-9_-]+/bilbo',device_path):raise ValueError('Invalid immutable candidate path')
     data=Path(binary).read_bytes()
     if len(data)<20 or data[:6]!=b'\x7fELF\x01\x01' or data[18:20]!=b'\x28\x00':raise ValueError('Expected little-endian ARM ELF candidate')
@@ -168,7 +170,7 @@ def stage_candidate(binary,device_path,config_path):
     parent=device_path.rsplit('/',1)[0];base=parent.rsplit('/',1)[0]
     command=f'''set -eu
 umask 077
-[ "$(busybox md5sum /userdata/bin/bilbo | busybox awk '{{print $1}}')" = 558770715b26a9112d73d8eff2154242 ]
+[ "$(busybox md5sum /userdata/bin/bilbo | busybox awk '{{print $1}}')" = {STOCK_MD5[baseline]} ]
 [ -d {base} ] && [ ! -L {base} ]
 [ ! -e {parent} ]
 mkdir {parent}

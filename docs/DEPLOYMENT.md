@@ -1,6 +1,7 @@
 # Deployment and recovery
 
-These tools target Mini firmware 1.1.4.4 with existing root SSH, Telnet and USB
+These tools recognize pinned Mini 1.1.4.4 and 1.1.4.19 application baselines,
+with existing root SSH, Telnet and USB
 recovery access. Firmware-specific binary/startup checks remain enforced.
 Deployment does not replace the kernel, bootloader or MCU. Physical camera
 operation requires the uClibc build.
@@ -40,6 +41,11 @@ python3 tools/mini_mode.py stage-candidate \
   --binary build/uclibc/bilbo \
   --device-path /userdata/fw-recovery-SESSION/alpaca-COMMIT/bilbo --execute
 ```
+
+For a 1.1.4.19 unit, add `--baseline 1.1.4.19` to both `stage-candidate` and
+`render`. This selects its verified official Bilbo hash rather than accepting
+arbitrary firmware bytes. Baseline recognition does not establish native motor
+or focuser compatibility; see [stock-install limits](STOCK_INSTALL.md).
 
 The command refuses existing directories and verifies bytes through pinned-SSH
 readback. Record its candidate MD5. It does not start the application.
