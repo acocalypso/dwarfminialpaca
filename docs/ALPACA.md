@@ -57,9 +57,13 @@ then enable tracking. Do not use a slew command to establish the reference.
 See [NINA's plate-solving documentation](https://nighttime-imaging.eu/docs/master/site/pdf/Manual.pdf)
 for the Sync and Reslew options.
 
-### TPPA limitation
+### EQ mode and TPPA implementation gap
 
-The physical provider currently assumes a level Alt/Az base and reports
+The DWARF Mini supports physical EQ operation by tilting its rotation axis toward
+the celestial pole, as described in [DWARFLAB's EQ setup guide](https://help.dwarflab.com/en/docs/dwarf-mini-equatorial-setup-guide).
+The limitation below belongs to this Alpaca implementation, not the hardware.
+
+Our physical provider currently assumes a level Alt/Az base and reports
 AlignmentMode=AltAz. Its primary MoveAxis axis is physical azimuth, not an
 equatorial right-ascension axis. NINA's Three Point Polar Alignment requires
 an equatorial RA-axis sweep, so automatic TPPA is not supported by this model.
