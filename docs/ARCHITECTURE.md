@@ -18,7 +18,7 @@ state. `alpaca_http.c` provides HTTP/UDP transport; `alpaca.c` and
 - `temperature.c` reads CPU temperature. `site_store.c` persists location;
   network/time-sync modules maintain application UTC without setting the OS clock.
 
-Shutdown signals are blocked before worker creation. A dedicated signal thread
+For physical providers, shutdown signals are blocked before worker creation. A dedicated signal thread
 joins providers and retries retained cleanup before exiting. Stock must not start
 while the runtime retains hardware ownership.
 

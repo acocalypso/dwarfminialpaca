@@ -49,7 +49,7 @@ typedef struct {
     int (*stop)(void *,int device);
 } dw_aux_provider;
 
-/* One independent device state shared by legacy and native adapters. Transport
+/* One independent device state shared across native providers. Transport
  * connection/master state is not a global gate on native Alpaca operations. */
 typedef struct dw_controller {
     pthread_mutex_t mutex;
