@@ -35,6 +35,40 @@ ISO8601 timestamp ending in Z. `--site-settings /absolute/path` enables persiste
 site settings. Optional `--time-server NUMERIC_IP` updates application UTC without
 changing the Linux clock.
 
+### First pointing reference in NINA
+
+After entering Alpaca mode or reconnecting after the reference was lost:
+
+1. Connect the camera and mount. Send the observing site's latitude, longitude
+   and current UTC from the client to the mount.
+2. Point at a star field using manual axis control. Leave tracking off.
+3. In NINA's Plate Solving panel, solve the current field with **Sync** enabled
+   and **Reslew to Target** disabled. Use a blind solve if the initial pointing
+   is unknown. Ensure mount-coordinate syncing is enabled in NINA.
+4. Once the sync succeeds, enable tracking. Equatorial target slews can now run.
+
+The first SyncToCoordinates establishes the reference while tracking is off;
+it does not move the mount. An unsolved target coordinate is not a valid initial
+reference. Site/time alone cannot establish where the camera is pointing.
+If NINA cannot start its solve while mount coordinates are unset, solve a current
+camera image independently and send its solved RA/Dec with SyncToCoordinates,
+then enable tracking. Do not use a slew command to establish the reference.
+
+See [NINA's plate-solving documentation](https://nighttime-imaging.eu/docs/master/site/pdf/Manual.pdf)
+for the Sync and Reslew options.
+
+### TPPA limitation
+
+The physical provider currently assumes a level Alt/Az base and reports
+AlignmentMode=AltAz. Its primary MoveAxis axis is physical azimuth, not an
+equatorial right-ascension axis. NINA's Three Point Polar Alignment requires
+an equatorial RA-axis sweep, so automatic TPPA is not supported by this model.
+Tilting the Mini onto a wedge does not change the driver's coordinate model.
+Equatorial operation requires a separate polar-axis model and calibration;
+removing the reference checks does not provide that support.
+
+See the [TPPA requirements](https://github.com/isbeorn/nina.plugin.polaralignment/blob/master/PolarAlignment/FAQ.md).
+
 ## Filters and focus
 
 Filter positions represent command history, not independent optical feedback.
