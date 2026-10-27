@@ -20,12 +20,16 @@ typedef struct {
     dw_camera_raw_ops raw_ops;
     dw_camera_control_ops control_ops;
     /* Some sensor drivers replay cached controls during STREAMON. Opt in to
-     * manual/gain/exposure programming afterwards instead. No controls are
-     * applied before STREAMON in this mode. */
+     * manual/gain/exposure programming afterwards. A short startup exposure, when configured,
+     * is also seeded before STREAMON to replace cached long exposures. */
     int controls_after_stream;
     /* Bounded startup drain after controls; discarded frames never reach the
      * consumer. This is a provider policy, not measured sensor latch timing. */
     unsigned discard_frames;
+    /* Optional short-exposure startup drain. After discard_frames, apply the
+     * requested exposure and retain only a fresh monotonic timestamped frame
+     * covering its integration interval. Zero preserves the fixed drain policy. */
+    double startup_exposure_seconds;
     /* Progressive-frame providers may require strictly forward uint32 sequence
      * numbers across drained and retained frames. Gaps/wrap are valid; duplicate
      * or backwards/ambiguous half-range steps fail without publishing an image.

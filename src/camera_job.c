@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <linux/videodev2.h>
 
 struct dw_camera_job {
     dw_camera_job_config config;
@@ -32,15 +33,19 @@ static int interrupted(dw_camera_job *job) {
     uint64_t now=milliseconds(job);
     return now==UINT64_MAX || now>=job->deadline?DW_JOB_TIMEOUT:0;
 }
-static int apply_controls(dw_camera_job *job) {
+static int apply_controls(dw_camera_job *job,int startup) {
+    dw_camera_control_plan plans[3];memcpy(plans,job->plans,sizeof plans);
+    if(startup && job->config.startup_exposure_seconds>0 &&
+       dw_camera_plan_exposure(job->config.camera,job->config.startup_exposure_seconds,&plans[2]))
+        return DW_JOB_INVALID;
     int status=interrupted(job);
     for(unsigned i=0;i<3 && !status;++i) {
-        int result=dw_camera_pipeline_apply(&job->pipeline,&job->plans[i]);
+        int result=dw_camera_pipeline_apply(&job->pipeline,&plans[i]);
         if(result) {status=DW_JOB_CONTROL;job->hook_provider=result;}
         else status=interrupted(job);
     }
     if(!status && job->config.verify_controls) {
-        int result=job->config.verify_controls(job->config.control_ops.context,job->plans);
+        int result=job->config.verify_controls(job->config.control_ops.context,plans);
         if(result) {status=DW_JOB_CONTROL;job->hook_provider=result;}
         else status=interrupted(job);
     }
@@ -55,7 +60,8 @@ static int pre_stream(void *context,const dw_camera_raw_profile *profile) {
         if(result) {status=DW_JOB_RAW;job->hook_provider=result;}
         else status=interrupted(job);
     }
-    if(!status && !job->config.controls_after_stream) status=apply_controls(job);
+    if(!status && (!job->config.controls_after_stream || job->config.startup_exposure_seconds>0))
+        status=apply_controls(job,1);
     job->hook_status=status;
     return status;
 }
@@ -64,13 +70,15 @@ static void *worker(void *context) {
     int status=interrupted(job),provider=0;
     dw_camera_raw_frame frame={0};
     unsigned discarded=0;
+    int warming=job->config.startup_exposure_seconds>0;
+    uint64_t applied_us=0,completed_us=0;
     uint32_t previous_sequence=0;int have_sequence=0;
     if(!status) {
         provider=dw_camera_raw_start(&job->raw,&job->config.profile);
         if(provider) status=job->hook_status?job->hook_status:DW_JOB_RAW;
         if(job->hook_status) provider=job->hook_provider;
         if(!status && job->config.controls_after_stream) {
-            status=apply_controls(job);
+            status=apply_controls(job,1);
             if(status) provider=job->hook_provider;
         }
         if(!status) status=interrupted(job);
@@ -91,14 +99,41 @@ static void *worker(void *context) {
             }
             previous_sequence=frame.sequence;have_sequence=1;
         }
+        int discard=discarded<job->config.discard_frames;
+        if(!status && frame.image && !warming && job->config.startup_exposure_seconds>0) {
+            uint64_t stamp=(uint64_t)frame.timestamp.tv_sec*1000000+(unsigned long)frame.timestamp.tv_usec;
+            if((frame.flags&V4L2_BUF_FLAG_TIMESTAMP_MASK)!=V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC ||
+               frame.timestamp.tv_sec<0 || frame.timestamp.tv_usec<0 || frame.timestamp.tv_usec>=1000000)
+                {status=DW_JOB_SEQUENCE;provider=0;}
+            else {
+                uint64_t exposure_us=(uint64_t)ceil(job->requested*1000000);
+                int soe=(frame.flags&V4L2_BUF_FLAG_TSTAMP_SRC_MASK)==V4L2_BUF_FLAG_TSTAMP_SRC_SOE;
+                uint64_t now=milliseconds(job);
+                discard=stamp<(soe?completed_us:applied_us) ||
+                    (soe?now==UINT64_MAX || now*1000<stamp+exposure_us:stamp<applied_us+exposure_us);
+            }
+        }
         if(!status && frame.image && job->config.observe_frame) {
             job->config.observe_frame(job->config.observer_context,job->token,
-                discarded,discarded<job->config.discard_frames,&frame);
+                discarded,discard,&frame);
             /* Diagnostics cannot extend the deadline or publish after cancel. */
             status=interrupted(job);
         }
-        if(!status && frame.image && discarded<job->config.discard_frames) {
+        if(!status && frame.image && discard) {
             dw_camera_raw_frame_release(&frame);++discarded;
+            if(warming && discarded>=job->config.discard_frames) {
+                /* EOF may precede control readback completion by a few ms.
+                 * Fence from the programming transaction, not its readback.
+                 * SOE must still follow the completed transaction. */
+                uint64_t start=milliseconds(job);
+                status=start==UINT64_MAX?DW_JOB_TIMEOUT:apply_controls(job,0);
+                if(status)provider=job->hook_provider;
+                else {
+                    uint64_t end=milliseconds(job);
+                    if(end==UINT64_MAX)status=DW_JOB_TIMEOUT;
+                    else {applied_us=start*1000;completed_us=end*1000;warming=0;}
+                }
+            }
         }
     }
     /* Startup can restore saved settings after the initial writes. Check the
@@ -117,7 +152,9 @@ static void *worker(void *context) {
     return NULL;
 }
 dw_camera_job *dw_camera_job_create(const dw_camera_job_config *config) {
-    if(!config || config->camera>1 || config->discard_frames>64 || !config->profile.path ||
+    if(!config || config->camera>1 || config->discard_frames>64 ||
+       !isfinite(config->startup_exposure_seconds) || config->startup_exposure_seconds<0 ||
+       (config->startup_exposure_seconds>0 && !config->discard_frames) || !config->profile.path ||
        !config->profile.width || !config->profile.height ||
        strlen(config->profile.path)>=4096 || !config->complete || !config->failed) {errno=EINVAL;return NULL;}
     dw_camera_job *job=calloc(1,sizeof(*job));if(!job) return NULL;

@@ -118,12 +118,12 @@ dw_mini_camera *dw_mini_camera_create_observed(dw_controller *controller,
             .sensor_name="IMX662",
             .pixel_size_x=2.9,.pixel_size_y=2.9,
             .exposure_min=0.000027,.exposure_max=189.999999,.exposure_resolution=0.000001},
-        /* Three queued buffers plus one integration may predate controls.
-         * Drain four frames; optical/sensor latch timing still needs validation.
-         * Five frames at the advertised maximum fit inside this bound. */
+        /* Drain startup at a short exposure, then fence the requested image by
+         * its monotonic V4L2 timestamp. Never drain four full-length exposures. */
         .deadline_ms=1000000,.context=camera,.probe=probe,.duration=duration,.temperature=temperature,
         .job={.observer_context=observer_context,.observe_frame=observer,
-            .camera=0,.controls_after_stream=1,.discard_frames=4,.require_forward_sequence=1,.verify_controls=verify_controls,
+            .camera=0,.controls_after_stream=1,.discard_frames=4,.startup_exposure_seconds=.01,
+            .require_forward_sequence=1,.verify_controls=verify_controls,
             .profile={"/dev/video0",1920,1080},
             .raw_ops=dw_camera_raw_linux_ops(),.control_ops=dw_camera_linux_control_ops()}};
     config.job.raw_ops.context=camera;config.job.raw_ops.prepare=prepare;

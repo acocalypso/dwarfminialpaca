@@ -82,6 +82,7 @@ void dw_native_update(dw_native *s,double now) {
     if(s->filter_end && now>=s->filter_end) {s->filter_position=s->filter_target;s->filter_end=0;}
     if(s->exposing && !s->external_capture && now-s->exposure_start>=s->exposure_duration) {
         s->exposing=0;s->ready=1;s->last_duration=s->exposure_duration;
+        memcpy(s->last_start,s->exposure_start_utc,sizeof s->last_start);
     }
 }
 void dw_native_destroy(dw_native *s) {if(s) clear_image(s);}
@@ -224,8 +225,8 @@ dynamic:
         else if(!strcmp(m,"imageready")) value(r,"%s",s->ready?"true":"false");
         else if(!strcmp(m,"camerastate")) value(r,"%d",s->capture_failed?5:s->exposing?2:0);
         else if(!strcmp(m,"percentcompleted")) value(r,"%d",s->exposing?(int)fmin(99,100*(now-s->exposure_start)/s->exposure_duration):s->ready?100:0);
-        else if(!strcmp(m,"lastexposureduration")) {if(!s->ready) fail(r,DW_INVALID_OPERATION,"No completed exposure");else value(r,"%.12g",s->last_duration);}
-        else if(!strcmp(m,"lastexposurestarttime")) {if(!s->ready) fail(r,DW_INVALID_OPERATION,"No completed exposure");else value(r,"\"%s\"",s->last_start);}
+        else if(!strcmp(m,"lastexposureduration")) {if(s->last_duration<=0) fail(r,DW_INVALID_OPERATION,"No completed exposure");else value(r,"%.12g",s->last_duration);}
+        else if(!strcmp(m,"lastexposurestarttime")) {if(s->last_duration<=0) fail(r,DW_INVALID_OPERATION,"No completed exposure");else value(r,"\"%s\"",s->last_start);}
         else if(!strcmp(m,"imagearray")) {
             if(!s->ready) fail(r,DW_INVALID_OPERATION,"Image is not ready");
             else if(s->last_image.frame && !dw_image_frame_retain(s->last_image.frame)) fail(r,DW_INVALID_OPERATION,"Image reference capacity exceeded");
@@ -247,12 +248,13 @@ dynamic:
         s->last_image=(dw_sim_image){.width=s->num_x,.height=s->num_y,.start_x=s->start_x,.start_y=s->start_y,
             .bin_x=s->bin_x,.bin_y=s->bin_y,.gain=s->gain,.light=light,.duration=duration};
         s->exposing=1;s->ready=0;s->light=light;s->exposure_start=now;s->exposure_duration=duration;
-        if(dw_utc_format(utc_now(s,now),s->last_start))s->last_start[0]=0;
-        else s->last_start[19]=0;
+        if(dw_utc_format(utc_now(s,now),s->exposure_start_utc))s->exposure_start_utc[0]=0;
+        else s->exposure_start_utc[19]=0;
     } else if(!strcmp(m,"abortexposure")) {s->exposing=0;s->ready=0;s->capture_failed=0;next_exposure(s);clear_image(s);}
     else if(!strcmp(m,"stopexposure")) {
         if(s->external_capture) fail(r,DW_NOT_IMPLEMENTED,"Capture backend cannot stop with a partial image");
-        else if(s->exposing) {s->exposing=0;s->ready=1;s->last_duration=fmax(.001,now-s->exposure_start);s->last_image.duration=s->last_duration;}
+        else if(s->exposing) {s->exposing=0;s->ready=1;s->last_duration=fmax(.001,now-s->exposure_start);s->last_image.duration=s->last_duration;
+            memcpy(s->last_start,s->exposure_start_utc,sizeof s->last_start);}
     } else if(!strcmp(m,"readoutmode")) {int v;(void)integer(q,"ReadoutMode",0,0,&v,r);}
     else fail(r,DW_NOT_IMPLEMENTED,"Camera member not implemented");
 }
@@ -473,6 +475,7 @@ int dw_native_complete_image(dw_native *s,uint64_t generation,dw_image_frame *fr
        (int64_t)image->start_y+image->height>dw_image_frame_height(frame)) {errno=ERANGE;return -1;}
     dw_image_frame *owned=dw_image_frame_retain(frame);if(!owned) return -1;
     clear_image(s);image->frame=owned;image->duration=duration;
+    memcpy(s->last_start,s->exposure_start_utc,sizeof s->last_start);
     s->last_duration=duration;s->ready=1;s->exposing=0;s->capture_failed=0;return 0;
 }
 int dw_native_fail_image(dw_native *s,uint64_t generation) {

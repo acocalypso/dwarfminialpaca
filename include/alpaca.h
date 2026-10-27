@@ -47,7 +47,7 @@ typedef struct {
     int num_x,num_y,start_x,start_y,bin_x,bin_y,gain;
     int exposing,ready,light;
     double exposure_start,exposure_duration,last_duration;
-    char last_start[32];
+    char last_start[32],exposure_start_utc[32];
     dw_sim_image last_image;
     uint64_t exposure_generation;
     int external_capture; /* A bound capture worker, never elapsed-time readiness. */
