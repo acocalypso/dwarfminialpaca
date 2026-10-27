@@ -9,8 +9,11 @@ and `--mini-focuser-readonly`. Simulation cannot be mixed with physical provider
 
 ## Camera
 
-The IMX662 tele RAW profile is 1920×1080 monochrome, 2.9 µm pixels, gain 0–240,
-and approximately 27 µs to 190 seconds integration. Exposure-latch timing and
+The IMX662 tele camera has a 1920×1080 color sensor with 2.9 µm pixels. Its RAW
+profile delivers undebayered 12-bit RGGB Bayer samples in 16-bit containers;
+clients debayer these samples to produce a color image. Alpaca reports
+SensorType=RGGB and BayerOffsetX=BayerOffsetY=0. Gain ranges from 0–240,
+with approximately 27 µs to 190 seconds integration. Exposure-latch timing and
 optical calibration remain hardware-dependent. ImageBytes and JSON share a
 retained frame snapshot. CCDTemperature reports CPU temperature; no cooling
 control is advertised.
