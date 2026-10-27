@@ -21,7 +21,9 @@ reproduction are insufficient to establish this unit's DHCP behavior. The read-o
 with its final PID in `server.pid`, its own session ID, and no ownership record.
 The candidate startup now validates that daemon executable and session identity
 directly, rather than requiring launcher exit. Local startup/cleanup tests pass;
-this revised condition still requires live acceptance.
+this revised condition also failed live acceptance with `dhcp_identity_timeout`
+and `recovery_failed`. Further candidate installations are paused pending an
+execution trace on the development Mini with existing root access.
 Movement, image capture and removal on that second unit have not yet been tested. No pre-existing Telnet or root SSH login is needed for uploading. Python 3.10+ on a Windows, macOS or Linux
 computer is sufficient; the upload tool uses only the standard library.
 
