@@ -82,7 +82,7 @@ def write_package(path,entries):
     return dict(filename=path.name,size=len(data),md5=hashlib.md5(data).hexdigest(),sha256=digest(data),files=info)
 
 
-def build(archive,binaries,output,directions='0,0',mount_mode='altaz',usb_telnet=False):
+def build(archive,binaries,output,directions='0,0',mount_mode='altaz',usb_telnet=False,focuser_motion=False):
     output=Path(output);binaries=Path(binaries)
     if output.exists():raise ValueError('Output directory must not exist')
     original=official_startup(archive)
@@ -97,14 +97,14 @@ def build(archive,binaries,output,directions='0,0',mount_mode='altaz',usb_telnet
     for f in sorted((ROOT/'tools/deployment').iterdir()):
         if f.is_file():identity.update(f.name.encode()+f.read_bytes())
     identity.update(Path(__file__).read_bytes());identity.update((ROOT/'tools/mini_mode.py').read_bytes())
-    identity.update((directions+mount_mode+str(usb_telnet)).encode());version=identity.hexdigest()[:12]
+    identity.update((directions+mount_mode+str(usb_telnet)+str(focuser_motion)).encode());version=identity.hexdigest()[:12]
     directory='/userdata/openmini/modes-'+version
     candidate='/userdata/fw-recovery-alpaca11419/candidate-'+version+'/bilbo'
     output.mkdir(parents=True)
     source=output/'original-run.sh';source.write_bytes(original)
     bundle=output/'mode-bundle'
     manifest=mini_mode.render(source,candidate,hashlib.md5(runtime).hexdigest(),bundle,directory,binaries,
-                             directions,'unrestricted',None,mount_mode,BASELINE,False)
+                             directions,'unrestricted',None,mount_mode,BASELINE,False,focuser_motion)
     normalized=json.dumps(values,sort_keys=True,separators=(',',':'))
     normalized_archive=json.dumps(values,separators=(',',':'))
     transport=dict(values,buildVersion=20)
@@ -208,7 +208,7 @@ exec sh /userdata/run.sh
         ('bin','run.sh','/userdata',('#!/bin/sh\nexec sh '+directory+'/remove-on-boot.sh\n').encode(),True)]
     rollback=write_package(output/'mini-alpaca-remove.zip',rollback_entries)
     report=dict(schema_version=2,baseline=BASELINE,transport_version=TRANSPORT_VERSION,device_id=4,device_directory=directory,candidate=candidate,
-                official_sha256=OFFICIAL_SHA256,default_mode='stock',focuser_motion=False,
+                official_sha256=OFFICIAL_SHA256,default_mode='stock',focuser_motion=focuser_motion,
                 hardware_installation_verified=False,packages={'install':install,'remove':rollback},
                 transport_note='Next boot restores the pinned 1.1.4.19 ledger after the vendor writes transport version 1.1.4.20. Both install and removal use the same 19 -> 20 transport transition.')
     report['usb_telnet']=usb_telnet
@@ -302,12 +302,13 @@ def main():
     b.add_argument('--binary-directory',type=Path,required=True);b.add_argument('--output',type=Path,required=True)
     b.add_argument('--directions',default='0,0');b.add_argument('--mount-mode',choices=['altaz','eq-north','eq-south'],default='altaz')
     b.add_argument('--usb-telnet',action='store_true',help='Opt-in USB-only root Telnet support on 10.10.10.1:4444')
+    b.add_argument('--focuser-motion',action='store_true',help='Healthy Mini only: enable native absolute focusing')
     u=sub.add_parser('upload');u.add_argument('--kit',type=Path,required=True);u.add_argument('--host',required=True)
     u.add_argument('--action',choices=['install','remove','remove-with-support'],default='install');u.add_argument('--current-version',required=True)
     u.add_argument('--new-version',required=True);u.add_argument('--execute',action='store_true')
     a=p.parse_args()
     try:
-        if a.command=='build':r=build(a.official_archive,a.binary_directory,a.output,a.directions,a.mount_mode,a.usb_telnet)
+        if a.command=='build':r=build(a.official_archive,a.binary_directory,a.output,a.directions,a.mount_mode,a.usb_telnet,a.focuser_motion)
         else:r=upload(a.kit,a.action,a.host,a.current_version,a.new_version,a.execute)
         print(json.dumps(r,indent=2));return 0
     except (OSError,ValueError,RuntimeError,KeyError,zipfile.BadZipFile) as e:p.exit(1,str(e)+'\n')

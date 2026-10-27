@@ -20,7 +20,8 @@ STOCK_MD5={'1.1.4.4':'558770715b26a9112d73d8eff2154242',
 
 
 def render(run_sh,candidate,candidate_md5,output,device_directory,binary_directory,
-           directions=None,travel=None,time_server=None,mount_mode='altaz',baseline='1.1.4.4',focuser_readonly=True):
+           directions=None,travel=None,time_server=None,mount_mode='altaz',baseline='1.1.4.4',focuser_readonly=True,focuser_motion=False):
+    if focuser_motion:focuser_readonly=False
     if baseline not in STOCK_MD5:raise ValueError('Unsupported stock baseline')
     if not re.fullmatch(r'/userdata/openmini/modes-[a-f0-9]{7,40}',device_directory):
         raise ValueError('Use a versioned /userdata/openmini/modes-<commit> directory')
@@ -62,7 +63,7 @@ def render(run_sh,candidate,candidate_md5,output,device_directory,binary_directo
         '@MOUNT_MODE_ARGUMENTS@':'set -- "$@" --mini-mount-mode "$mount_mode"' if directions and travel else '# AltAz geometry remains the default.',
         '@MOUNT_MODE@':mount_mode,
         '@MOUNT_MODE_AVAILABLE@':'true' if directions and travel else 'false',
-        '@FOCUSER_ARGUMENTS@':'set -- "$@" --mini-focuser-readonly' if focuser_readonly else '# No physical focuser provider configured.',
+        '@FOCUSER_ARGUMENTS@':'set -- "$@" --mini-focuser' if focuser_motion else ('set -- "$@" --mini-focuser-readonly' if focuser_readonly else '# No physical focuser provider configured.'),
     }
     files={'run.sh':selected,'run.sh.original':original}
     for name,source in {
@@ -89,7 +90,7 @@ def render(run_sh,candidate,candidate_md5,output,device_directory,binary_directo
         if len(data)<20 or data[:6]!=b'\x7fELF\x01\x01' or data[18:20]!=b'\x28\x00':
             raise ValueError('Expected little-endian ARM ELF for '+name)
         files[name]=data
-    manifest=dict(candidate=candidate,candidate_md5=candidate_md5,directions=directions,travel=travel,time_server=time_server,mount_mode=mount_mode,baseline=baseline,focuser_readonly=focuser_readonly)
+    manifest=dict(candidate=candidate,candidate_md5=candidate_md5,directions=directions,travel=travel,time_server=time_server,mount_mode=mount_mode,baseline=baseline,focuser_readonly=focuser_readonly,focuser_motion=focuser_motion)
     manifest.update(schema_version=2,device_directory=device_directory,default_mode='stock',
                     original_run_md5=values['@ORIGINAL_RUN_MD5@'],selected_run_md5=values['@RUN_MD5@'],
                     files={name:hashlib.sha256(data).hexdigest() for name,data in files.items()})
@@ -108,7 +109,9 @@ def main():
     render_parser.add_argument('--directions');render_parser.add_argument('--travel');render_parser.add_argument('--time-server')
     render_parser.add_argument('--mount-mode',choices=['altaz','eq-north','eq-south'],default='altaz')
     render_parser.add_argument('--baseline',choices=sorted(STOCK_MD5),default='1.1.4.4')
-    render_parser.add_argument('--without-focuser',action='store_true')
+    focus_group=render_parser.add_mutually_exclusive_group()
+    focus_group.add_argument('--without-focuser',action='store_true')
+    focus_group.add_argument('--focuser-motion',action='store_true',help='Healthy Mini only: enable native absolute focusing')
     for action,description in [('stage','Upload assets without changing startup or applications'),
                                ('verify-staged','Read back and finish a previously uploaded bundle'),
                                ('activate','Select verified stock-default startup and recovery hooks')]:
@@ -123,7 +126,7 @@ def main():
     candidate_parser.add_argument('--execute',action='store_true')
     a=p.parse_args()
     if a.action=='render':
-        print(json.dumps(render(a.run_sh,a.candidate,a.candidate_md5,a.output,a.device_directory,a.binary_directory,a.directions,a.travel,a.time_server,a.mount_mode,a.baseline,not a.without_focuser),indent=2))
+        print(json.dumps(render(a.run_sh,a.candidate,a.candidate_md5,a.output,a.device_directory,a.binary_directory,a.directions,a.travel,a.time_server,a.mount_mode,a.baseline,not a.without_focuser,a.focuser_motion),indent=2))
     else:
         if not a.execute:p.error('Staging writes device files; add --execute intentionally')
         if a.action=='stage-candidate':report=stage_candidate(a.binary,a.device_path,a.config,a.baseline)

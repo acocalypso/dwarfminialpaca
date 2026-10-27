@@ -39,10 +39,10 @@ Camera, mount, filters, CPU temperature, site/time input and EQ/AltAz selection
 come from the current native runtime. Camera exposure/ImageBytes, CPU temperature,
 site/time input, short manual movements on both axes and optical Dark/Astro
 filter response passed on 1.1.4.19. On-sky slew accuracy and EQ/TPPA remain
-unverified. **Focuser movement is not implemented**, even if your unit has a working
-focuser. This installer omits the mechanically damaged development unit's
-read-only focuser provider. A healthy focuser is not a reason to enable that
-provider or to guess its motion protocol.
+unverified. Healthy units can opt into native absolute focuser movement with
+`--focuser-motion` when building the kit. Without that flag, this installer omits
+the physical focuser provider. Do not enable motion on a damaged unit. The new
+provider passes local fault/lifecycle tests; hardware acceptance is pending.
 
 The official 1.1.4.19 archive changes `mcu/motor.bin` compared with 1.1.4.4.
 An unchanged inner updater does not prove unchanged motor protocol or behavior.

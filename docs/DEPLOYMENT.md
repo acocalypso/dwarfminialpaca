@@ -70,7 +70,9 @@ independently established `--directions`, `--travel` and optional numeric
 the corresponding mount operations gated. Add `--mount-mode eq-north` or
 `--mount-mode eq-south` to choose an EQ default for the bundle; `altaz` is the
 default. With directions and travel configured, the browser also offers the
-geometry choice before entering Alpaca. Focus remains read-only.
+geometry choice before entering Alpaca. Focus remains read-only by default in
+maintenance bundles. Add `--focuser-motion` when rendering for a healthy unit;
+never enable it on the mechanically damaged development unit.
 
 Rendering preserves every startup byte except the official application launch
 line. It includes the original startup, pinned hashes, stock-default controller,

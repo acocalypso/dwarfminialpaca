@@ -5,7 +5,8 @@ Telescope, FilterWheel and Focuser. Names use `Dwarf_Mini_<identifier>`, derived
 from the device serial or supplied through `--device-id`.
 
 Physical providers are opt-in: `--mini-camera`, `--mini-mount`, `--mini-filter`
-and `--mini-focuser-readonly`. Simulation cannot be mixed with physical providers.
+and `--mini-focuser` (healthy unit) or `--mini-focuser-readonly` (damaged unit).
+Simulation cannot be mixed with physical providers.
 
 ## Camera
 
@@ -98,8 +99,24 @@ See the [TPPA requirements](https://github.com/isbeorn/nina.plugin.polaralignmen
 Filter positions represent command history, not independent optical feedback.
 Initial position can be unknown; moves complete asynchronously.
 
-Focus remains read-only for the mechanically damaged device. Connection and
-telemetry perform no movement, homing or autofocus.
+Healthy units can enable `--mini-focuser`. Position is the MCU's absolute pulse
+count, read with selector 8. The permitted command domain is 0–702 counts,
+matching the stock application's focus domain; it is not an independent
+measurement of mechanical travel. Move uses finite commands and completes only
+after idle feedback at the requested position. Halt and disconnect stop owned
+movement; a failed halt retains ownership for cleanup. New targets are rejected
+while a move is in progress. Connection never homes or moves the focuser.
+
+The 1.1.4.19 stock trace established selector 8, speed word 305, zero second word
+and finite pulse counts. A one-count command changed measured position by one.
+Position feedback supplies the direction calibration; reset-required or invalid
+position replies prevent movement. Return to stock for its initialization when
+a reference is missing. Temperature compensation and a microns-per-step value
+are not advertised. NINA may perform its own image-based autofocus using Move.
+These asynchronous operations follow the [ASCOM focuser interface](https://www.ascom-standards.org/newdocs/focuser.html).
+
+`--mini-focuser-readonly` preserves the mechanically damaged unit's telemetry
+without motion, homing or autofocus. The deployment modes are mutually exclusive.
 
 ## Clients
 

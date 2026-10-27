@@ -3,7 +3,7 @@
 Native ASCOM Alpaca for DWARF Mini, with a browser interface to switch between
 the original DWARFLAB application and the Alpaca runtime.
 
-The runtime provides camera, telescope, filter-wheel and read-only focuser devices
+The runtime provides camera, telescope, filter-wheel and focuser devices
 through the existing Mini Linux hardware interfaces. The independent mode
 controller transfers hardware ownership between stock Bilbo and Alpaca while
 keeping the browser service available.
@@ -41,14 +41,14 @@ page can scan Wi-Fi networks and join a router or mobile hotspot.
 - IMX662 tele RAW camera, ImageBytes/JSON transfers and CPU temperature.
 - Mount manual control, pointing sync, coordinate slews, tracking and pulse guiding.
 - Asynchronous GPIO filter selection; reported position represents command history.
-- Read-only focuser on the mechanically damaged development unit.
+- Native absolute focuser on healthy units; separate read-only mode for damaged units.
 - Client-supplied UTC/location, persistent site settings and optional application UTC sync.
 
 See [Alpaca behavior](docs/ALPACA.md) and [architecture](docs/ARCHITECTURE.md).
-Deployment currently targets official Mini firmware **1.1.4.4** with existing
-pinned SSH/recovery access. Persistent boot activation and broader field
-acceptance remain in progress; on-sky accuracy and complete ASCOM conformance
-are not established.
+The stock installer targets official Mini firmware **1.1.4.19**; maintenance
+deployment also supports **1.1.4.4** with existing pinned SSH/recovery access.
+Stock-default startup and mode handoffs have been validated. On-sky accuracy
+and complete ASCOM conformance are not established.
 
 For an experimental stock-device installation package requiring no Telnet, see
 [stock Mini 1.1.4.19 installation](docs/STOCK_INSTALL.md). Its version-ledger and

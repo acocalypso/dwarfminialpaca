@@ -30,6 +30,8 @@ struct dw_mini_motor {
     double goto_deadline,hold_ra,hold_dec;
     double polar_epoch,polar_origin;
     int guiding;double guide_end,guide_deadline,guide_rate[2];
+    int focus_motion,focus_owned,focus_fault,focus_limit,focus_position,focus_target,focus_direction;
+    double focus_sent,focus_deadline,focus_poll;
 };
 enum { MANUAL, GOTO, TRACK, GUIDE };
 static const double quantum=0.0000703125;
@@ -51,6 +53,7 @@ static int number(const dw_alpaca_request *q,const char *name,double low,double 
 static int linux_open(void *v) {return motor_session_open(v,"/dev/ttyS3",921600,14);}
 static int linux_close(void *v) {return motor_session_close(v);}
 static int linux_query(void *v,unsigned motor,motor_protocol_event *e) {return motor_session_query(v,'E',(uint8_t)motor,0,e,250);}
+static int linux_focus_position(void *v,motor_protocol_event *e) {return motor_session_query(v,'P',3,8,e,250);}
 static int linux_run(void *v,const motor_protocol_run_fields *f) {return motor_session_run(v,f,250);}
 static int linux_stop(void *v,unsigned motor) {return motor_session_stop(v,(uint8_t)motor,0,0,250);}
 static double now(void) {struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return t.tv_sec+t.tv_nsec/1e9;}
@@ -78,7 +81,11 @@ void dw_mini_motor_feedback(dw_mini_motor *m,const motor_protocol_event *e) {
             fprintf(stderr,"Mini motor %u MCU moving=%d\n",e->motor_id,m->reported_busy[a]);
         } else if(e->tag=='D')fprintf(stderr,"Mini motor %u MCU completed count=%u\n",e->motor_id,(unsigned)e->value);
     }
-    if(e->tag==0x99)m->fault[0]=m->fault[1]=1;
+    if(e->tag==0x99) {m->fault[0]=m->fault[1]=1;m->focus_fault=1;}
+    if(e->has_motor && e->motor_id==3 && m->focus_owned) {
+        if(e->tag=='L')m->focus_limit=1;
+        else if(e->tag=='J' && e->flags)m->focus_fault=1;
+    }
     else if(e->has_motor && e->motor_id>=1 && e->motor_id<=2 &&
        (e->tag=='L' || (e->tag=='J' && e->flags)))m->fault[e->motor_id-1]=1;
     if(m->fault[0] || m->fault[1]) {m->model.referenced=0;m->tracking=0;if(m->goto_active || m->guiding)m->goto_failed=1;}
@@ -89,7 +96,8 @@ static int moving(dw_mini_motor *m,unsigned motor,int *result) {
     int queried=m->ops.query(m->ops.context,motor,&e),saved=errno;
     if(queried && !saved)saved=EIO;
     if(queried || e.tag!='E' || e.motor_id!=motor || e.length!=4 || e.flags>3) {
-        m->fault[0]=m->fault[1]=1;m->model.referenced=0;m->tracking=0;
+        if(motor==3)m->focus_fault=1;
+        else {m->fault[0]=m->fault[1]=1;m->model.referenced=0;m->tracking=0;}
         if(m->goto_active || m->guiding)m->goto_failed=1;
         fprintf(stderr,"Mini motor %u state query failed: %s (tag=%u length=%zu flags=%u)\n",
             motor,strerror(queried?saved:EPROTO),(unsigned)e.tag,(size_t)e.length,(unsigned)e.flags);
@@ -98,6 +106,49 @@ static int moving(dw_mini_motor *m,unsigned motor,int *result) {
     /* Current receive parser treats either packed bit2/3 as moving. */
     *result=(e.flags & 3u)!=0;
     if(motor<=2 && *result && m->owned[motor-1])m->seen_busy[motor-1]=1;
+    return 0;
+}
+static int focus_position(dw_mini_motor *m) {
+    motor_protocol_event e={0};
+    if(!m->ops.focus_position || m->ops.focus_position(m->ops.context,&e))return -1;
+    if(e.tag!='P' || e.length!=8 || !e.has_motor || e.motor_id!=3 || e.flags>1 || e.value>702) {
+        errno=e.flags==2?EAGAIN:EPROTO;return -1;
+    }
+    if(m->focus_owned && m->focus_direction!=(int)e.flags) {errno=EPROTO;return -1;}
+    m->focus_position=(int)e.value;m->focus_direction=(int)e.flags;return 0;
+}
+static int stop_focus(dw_mini_motor *m) {
+    if(!m->focus_owned)return 0;
+    if(m->ops.stop(m->ops.context,3))return -1;
+    double until=now()+1.0;
+    do {
+        int active;
+        if(moving(m,3,&active))return -1;
+        if(!active) {m->focus_owned=0;return 0;}
+        struct timespec delay={0,10000000};nanosleep(&delay,NULL);
+    }while(now()<until);
+    errno=ETIMEDOUT;return -1;
+}
+static int service_focus(dw_mini_motor *m) {
+    if(!m->focus_owned)return 0;
+    if(m->focus_limit) {
+        if(stop_focus(m) || focus_position(m) || m->focus_position!=m->focus_target)m->focus_fault=1;
+        m->focus_limit=0;return m->focus_fault?-1:0;
+    }
+    double t=moment(m);
+    if(m->focus_fault || !isfinite(t) || t>m->focus_deadline) {
+        m->focus_fault=1;return stop_focus(m);
+    }
+    if(t-m->focus_poll<.1)return 0;
+    m->focus_poll=t;
+    int active;
+    if(moving(m,3,&active) || focus_position(m)) {
+        m->focus_fault=1;(void)stop_focus(m);return -1;
+    }
+    if(!active && m->focus_position==m->focus_target) {m->focus_owned=0;return 0;}
+    if(!active && t-m->focus_sent>=1.0) {
+        m->focus_fault=1;(void)stop_focus(m);errno=EIO;return -1;
+    }
     return 0;
 }
 static int stop_axis(dw_mini_motor *m,unsigned axis) {
@@ -173,8 +224,9 @@ int dw_mini_motor_service(dw_mini_motor *m) {
     int status=0,was_goto=m->goto_active,was_guiding=m->guiding;
     if(m->opened && m->initialized) {
         int received=motor_session_receive(&m->session,1);
-        if(received<0 && errno!=ETIMEDOUT)m->fault[0]=m->fault[1]=1;
+        if(received<0 && errno!=ETIMEDOUT) {m->fault[0]=m->fault[1]=1;m->focus_fault=1;}
     }
+    if(service_focus(m))status=-1;
     for(unsigned a=0;a<2;++a) {
         if(!m->owned[a])continue;
         int fault=m->fault[a],active=0;
@@ -272,11 +324,19 @@ static int connect_device(void *v,int device) {
     dw_mini_motor *m=v;int index=device==DW_TELESCOPE?0:1;
     if(!m->opened) {if(m->ops.open(m->ops.context))return -1;m->opened=1;}
     unsigned first=index?3:1,last=index?3:2;
-    for(unsigned motor=first;motor<=last;motor++) {int active;if(moving(m,motor,&active))return -1;}
+    for(unsigned motor=first;motor<=last;motor++) {
+        int active;if(moving(m,motor,&active))return -1;
+        if(index && m->focus_motion && active) {errno=EBUSY;return -1;}
+    }
+    if(index && m->focus_motion) {
+        if(focus_position(m))return -1;
+        m->focus_fault=0;
+    }
     m->connected[index]=1;return 0;
 }
 static int disconnect_device(void *v,int device) {
     dw_mini_motor *m=v;int index=device==DW_TELESCOPE?0:1;
+    if(index && m->opened && stop_focus(m))return -1;
     if(!index && m->opened) {
         m->tracking=0;m->goto_active=0;m->guiding=0;
         int a=0,b=0;
@@ -497,10 +557,10 @@ static void request_device(void *v,const dw_alpaca_request *q,dw_alpaca_reply *r
     uint32_t client=client_text?(uint32_t)strtoul(client_text,NULL,10):0;
     if(!focus)for(unsigned a=0;a<2;++a)if(m->owned[a] && m->client[a]==client)m->last_contact[a]=moment(m);
     if(!q->put) {
-        if(!strcmp(member,"description")) {value(r,focus?"\"Mini physical focuser; mechanical damage; read-only\"":"\"Mini physical AltAz axes; explicit reference; finite slew, tracking and guiding\"");return;}
+        if(!strcmp(member,"description")) {value(r,focus?(m->focus_motion?"\"Mini physical absolute focuser; MCU position feedback; no automatic homing\"":"\"Mini physical focuser; movement disabled; read-only\""):"\"Mini physical AltAz axes; explicit reference; finite slew, tracking and guiding\"");return;}
         if(!strcmp(member,"driverinfo")) {value(r,"\"Original native MCU provider; shared serialized UART\"");return;}
-        if(focus && !strcmp(member,"absolute")) {value(r,"false");return;}
-        if(focus && (!strcmp(member,"maxstep") || !strcmp(member,"maxincrement"))) {value(r,"0");return;}
+        if(focus && !strcmp(member,"absolute")) {value(r,m->focus_motion?"true":"false");return;}
+        if(focus && (!strcmp(member,"maxstep") || !strcmp(member,"maxincrement"))) {value(r,m->focus_motion?"702":"0");return;}
         if(focus && !strcmp(member,"tempcompavailable")) {value(r,"false");return;}
         if(!focus && (!strcmp(member,"canmoveaxis") || !strcmp(member,"axisrates"))) {
             unsigned a;if(axis(q,&a,r))return;
@@ -522,6 +582,12 @@ static void request_device(void *v,const dw_alpaca_request *q,dw_alpaca_reply *r
     if(!m->connected[focus]) {fail(r,DW_NOT_CONNECTED,"Motor device is not connected");return;}
     if(!focus && guide_request(m,q,r))return;
     if(!focus && point_request(m,q,r))return;
+    if(focus && m->focus_motion && !q->put && !strcmp(member,"ismoving")) {
+        int active;
+        if(service_focus(m) || m->focus_fault || moving(m,3,&active))fail(r,DW_HARDWARE_UNAVAILABLE,"Focuser movement failed; verify halt and reconnect");
+        else value(r,(m->focus_owned || active)?"true":"false");
+        return;
+    }
     if(!q->put && ((!focus && !strcmp(member,"slewing")) || (focus && !strcmp(member,"ismoving")))) {
         int a,b=0;
         if(moving(m,focus?3:1,&a) || (!focus && moving(m,2,&b)))fail(r,DW_HARDWARE_UNAVAILABLE,"MCU motion query failed");
@@ -534,6 +600,35 @@ static void request_device(void *v,const dw_alpaca_request *q,dw_alpaca_reply *r
         return;
     }
     if(focus) {
+        if(m->focus_motion) {
+            if(!q->put && !strcmp(member,"position")) {
+                if(focus_position(m))fail(r,DW_HARDWARE_UNAVAILABLE,"Focuser position invalid or reset required");
+                else {r->has_value=1;snprintf(r->value,sizeof r->value,"%d",m->focus_position);}
+            } else if(q->put && !strcmp(member,"move")) {
+                double target;
+                if(number(q,"Position",0,702,&target,r))return;
+                if(floor(target)!=target) {fail(r,DW_INVALID_VALUE,"Focuser position must be an integer");return;}
+                if(m->focus_owned) {fail(r,DW_INVALID_OPERATION,"Focuser is already moving");return;}
+                int active;
+                if(m->focus_fault || moving(m,3,&active) || focus_position(m)) {fail(r,DW_HARDWARE_UNAVAILABLE,"Focuser state invalid; reconnect after checking halt");return;}
+                if(active) {fail(r,DW_INVALID_OPERATION,"Focuser has externally owned motion");return;}
+                m->focus_target=(int)target;
+                int delta=m->focus_target-m->focus_position;
+                if(!delta)return;
+                motor_protocol_run_fields f={.motor_id=3,.control=(uint8_t)(16+(delta>0?m->focus_direction:1-m->focus_direction)),.word_a=305,.count=(uint32_t)abs(delta)};
+                m->focus_owned=1;m->focus_limit=0;m->focus_sent=m->focus_poll=moment(m);m->focus_deadline=m->focus_sent+15;
+                if(m->ops.run(m->ops.context,&f)) {m->focus_fault=1;(void)stop_focus(m);fail(r,DW_HARDWARE_UNAVAILABLE,"Focuser command failed; halt verification required");}
+            } else if(q->put && !strcmp(member,"halt")) {
+                int active=0;
+                if(m->focus_owned) {
+                    if(stop_focus(m))fail(r,DW_HARDWARE_UNAVAILABLE,"Focuser halt could not be verified");
+                } else if(moving(m,3,&active))fail(r,DW_HARDWARE_UNAVAILABLE,"Focuser state query failed");
+                else if(active)fail(r,DW_INVALID_OPERATION,"Focuser motion belongs to another owner");
+            } else if(!q->put && !strcmp(member,"tempcomp"))value(r,"false");
+            else if(q->put && !strcmp(member,"tempcomp") && param(q,"TempComp") && !strcasecmp(param(q,"TempComp"),"false"))return;
+            else fail(r,DW_NOT_IMPLEMENTED,"Focuser member is unavailable");
+            return;
+        }
         if(q->put && !strcmp(member,"move"))fail(r,DW_INVALID_OPERATION,"Focuser motion disabled because of mechanical damage");
         else if(q->put && !strcmp(member,"halt")) {int active;if(moving(m,3,&active))fail(r,DW_HARDWARE_UNAVAILABLE,"Focuser state query failed");else if(active)fail(r,DW_INVALID_OPERATION,"Read-only focuser cannot stop externally owned motion");}
         else if(!q->put && !strcmp(member,"tempcomp"))value(r,"false");
@@ -601,7 +696,7 @@ dw_mini_motor *dw_mini_motor_create_with_ops(dw_controller *c,int mount,int focu
     if(ops)m->ops=*ops;
     else {
         if(motor_session_init(&m->session,feedback,m)) {free(m);return NULL;}
-        m->initialized=1;m->ops=(dw_mini_motor_ops){.context=&m->session,.open=linux_open,.close=linux_close,.query=linux_query,.run=linux_run,.stop=linux_stop};
+        m->initialized=1;m->ops=(dw_mini_motor_ops){.context=&m->session,.open=linux_open,.close=linux_close,.query=linux_query,.run=linux_run,.stop=linux_stop,.focus_position=linux_focus_position};
     }
     dw_aux_provider provider={m,connect_device,request_device,disconnect_device};
     if(mount) {if(dw_controller_bind_aux(c,DW_TELESCOPE,&provider))goto failed;m->bound[0]=1;}
@@ -619,6 +714,11 @@ failed:
     free(m);return NULL;
 }
 dw_mini_motor *dw_mini_motor_create(dw_controller *c,int mount,int focus) {return dw_mini_motor_create_with_ops(c,mount,focus,NULL);}
+int dw_mini_motor_enable_focuser(dw_mini_motor *m) {
+    if(!m || !m->bound[1] || !m->ops.focus_position) {errno=EINVAL;return -1;}
+    if(m->opened) {errno=EBUSY;return -1;}
+    m->focus_motion=1;return 0;
+}
 int dw_mini_motor_set_directions(dw_mini_motor *m,int yaw,int pitch) {
     if(!m || yaw<0 || yaw>1 || pitch<0 || pitch>1) {errno=EINVAL;return -1;}
     /* Configuration is immutable after API connection; caller is quiescent. */

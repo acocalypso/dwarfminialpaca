@@ -66,7 +66,12 @@ int main(int argc, char **argv) {
         else if(!strcmp(argv[i],"--mini-filter")) mini_filter=1;
         else if(!strcmp(argv[i],"--mini-camera")) mini_camera=1;
         else if(!strcmp(argv[i],"--mini-mount")) mini_mount=1;
-        else if(!strcmp(argv[i],"--mini-focuser-readonly")) mini_focus=1;
+        else if(!strcmp(argv[i],"--mini-focuser-readonly")) {
+            if(mini_focus==2) {fputs("Choose one focuser mode\n",stderr);return 2;}mini_focus=1;
+        }
+        else if(!strcmp(argv[i],"--mini-focuser")) {
+            if(mini_focus==1) {fputs("Choose one focuser mode\n",stderr);return 2;}mini_focus=2;
+        }
         else if(!strcmp(argv[i],"--mini-mount-unrestricted")) unrestricted=1;
         else if(!strcmp(argv[i],"--mini-mount-mode") && i+1<argc && !mode_set) {
             const char *mode=argv[++i];mode_set=1;
@@ -111,7 +116,7 @@ int main(int argc, char **argv) {
             else if(is_alpaca) alpaca_port=(unsigned)v;
             else {port=(unsigned)v;port_set=1;}
         } else {
-            fprintf(stderr,"Usage: %s [--simulate] [--alpaca] [--device-id identifier] [--site-settings /absolute/path] [--time-server NUMERIC_IP [--time-port 123] [--time-timeout-ms 1000] [--time-retry-ms 15000]] [--mini-filter] [--mini-camera] [--mini-mount] [--mini-mount-directions yaw,pitch] [--mini-mount-mode altaz|eq-north|eq-south] [--mini-mount-travel yaw_degrees,pitch_degrees|--mini-mount-unrestricted] [--mini-focuser-readonly] [--bind IPv4] [--port PORT] [--alpaca-port 11111] [--discovery-port 32227|0]\n",argv[0]);
+            fprintf(stderr,"Usage: %s [--simulate] [--alpaca] [--device-id identifier] [--site-settings /absolute/path] [--time-server NUMERIC_IP [--time-port 123] [--time-timeout-ms 1000] [--time-retry-ms 15000]] [--mini-filter] [--mini-camera] [--mini-mount] [--mini-mount-directions yaw,pitch] [--mini-mount-mode altaz|eq-north|eq-south] [--mini-mount-travel yaw_degrees,pitch_degrees|--mini-mount-unrestricted] [--mini-focuser|--mini-focuser-readonly] [--bind IPv4] [--port PORT] [--alpaca-port 11111] [--discovery-port 32227|0]\n",argv[0]);
             return !strcmp(argv[i],"--help")?0:2;
         }
     }
@@ -164,6 +169,9 @@ int main(int argc, char **argv) {
     dw_mini_motor *motors=NULL;
     if((mini_mount || mini_focus) && !(motors=dw_mini_motor_create_configured(&controller,mini_mount,mini_focus,positive_yaw,positive_pitch))) {
         perror("Mini motor registration");return 1;
+    }
+    if(mini_focus==2 && dw_mini_motor_enable_focuser(motors)) {
+        perror("enable physical focuser");(void)dw_mini_motor_destroy(motors);return 1;
     }
     if(travel_yaw>0 && dw_mini_motor_set_travel(motors,travel_yaw,travel_pitch)) {perror("Mount travel");return 1;}
     if(unrestricted && dw_mini_motor_set_unrestricted(motors)) {perror("Unrestricted mount");return 1;}
