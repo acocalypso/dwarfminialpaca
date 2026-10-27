@@ -40,8 +40,10 @@ on this firmware before this kit is offered as a supported release to other user
 - `package.json`, `SHA256SUMS`: baseline, payload/target list and checksums.
 - `source.tar.gz`, `LICENSE`: corresponding project source and license.
 
-Neither package contains the manufacturer's Bilbo executable. Obtain the
-official firmware separately from
+Both packages carry the unmodified official firmware ZIP to restore the
+full-update cache after the vendor deletes its previous package. The nested
+archive retains its manufacturer and third-party licenses; it is not covered
+by this project's GPL license. The builder obtains that archive separately from
 [DWARFLAB's download page](https://www.dwarflab.com/gb/pages/dwarflab-app-firmware-download).
 The builder pins its full ZIP SHA-256 to
 `40aed1496de64cfef08950ff769e70d1901d4b1683b51bcab1bf90184bddfb05`.
@@ -55,14 +57,21 @@ from the ledger after a prior custom update. The helper therefore requires an
 explicit `--current-version` and `--new-version`; it never guesses a new release
 number or silently resets the ledger.
 
-For a genuinely untouched 1.1.4.19 device, `1.1.4.20` is an example transport
-version for installing this add-on; it is **not an official DWARFLAB release**.
-Removing through the same HTTP path would then require a greater version, for
-example `1.1.4.21`. These numbers can prevent official same/lower-version updates
-from being admitted later. Neither package promises to restore the original
-factory ledger, although stock application bytes remain untouched throughout.
-Do not proceed if exact factory-version restoration is required. A separately
-validated ledger-restoration path is still needed for that guarantee.
+The kit uses exactly **1.1.4.19 -> 1.1.4.20** as its transport transition.
+1.1.4.20 here is a package transport value, not an official DWARFLAB release.
+At the next boot, a helper verifies the official Bilbo hash and accepts only the
+exact 1.1.4.19 or 1.1.4.20 ledger values. It restores the byte-identical official full ZIP to the vendor update cache
+(needed by subsequent differential updates), then restores the pinned official
+1.1.4.19 ledger using a synchronized temporary file and rename. It refuses other
+versions rather than overwriting a later official update.
+
+Installation and removal both require the same 19 -> 20 transition. Finish the
+post-update boot before attempting the next upload. A removal package installs
+a one-shot startup helper that restores the ledger and the exact original
+startup script before running stock. An interrupted or failed first boot can
+leave the temporary transport ledger in place; do not guess a higher number to
+retry. Inspect or recover that state first. Displayed application version alone
+does not independently prove that ledger restoration completed.
 
 ## Install
 
@@ -101,18 +110,16 @@ For ordinary use, choose **Use DWARFLAB app** in the browser. This keeps the
 add-on installed and its browser available, with official Bilbo running.
 
 For startup removal, first return to stock and leave all devices idle. Preview
-and then explicitly execute the removal package, using the actual current
-ledger and a greater transport version:
+and then explicitly execute the removal package, after confirming the previous post-update boot completed:
 
 ```sh
 python stock_update.py upload --kit . --action remove --host DEVICE_IP \
-  --current-version 1.1.4.20 --new-version 1.1.4.21
+  --current-version 1.1.4.19 --new-version 1.1.4.20
 ```
 
 Add `--execute` only when ready to upload. Wait for completion before powering
-off/on. The next boot uses the original startup; the custom browser will be
-absent. Inert add-on files remain on storage. The factory update ledger remains
-advanced as explained above. If the application or network is unavailable, HTTP
+off/on. The next boot restores the original startup and 1.1.4.19 ledger; the custom
+browser will be absent. Inert add-on files remain on storage. If the application or network is unavailable, HTTP
 removal cannot work; USB networking is an alternate route, not a guaranteed root
 shell or independently validated stock-device recovery procedure.
 
@@ -129,6 +136,7 @@ python tools/stock_update.py build \
 
 The output must be a new directory. Direction bits are physical wiring
 configuration, carried explicitly in the package; this is not per-unit optical
-or polar calibration. The builder verifies the official archive/startup/Bilbo/
+or polar calibration. The ZIP includes explicit directory entries and parent-directory seed files,
+which the vendor extractor requires. The builder verifies the official archive/startup/Bilbo/
 updater hashes and refuses a musl camera build. Package creation never contacts
 or changes a Mini.

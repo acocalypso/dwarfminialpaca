@@ -21,6 +21,7 @@ case "${1:-}" in
 [ ! -e /tmp/openmini-shutdown ] || { echo 'Shutdown in progress';exit 1; }
 if [ "$current" = "$selected_md5" ];then
     cp -p "$directory/run.sh.original" /userdata/run.sh.mode-restore
+    chmod 755 /userdata/run.sh.mode-restore
     [ "$(digest /userdata/run.sh.mode-restore)" = "$original_md5" ] || exit 1
     mv /userdata/run.sh.mode-restore /userdata/run.sh
     sync

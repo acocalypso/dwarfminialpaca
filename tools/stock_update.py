@@ -21,6 +21,7 @@ import mini_mode
 
 ROOT=Path(__file__).resolve().parents[1]
 BASELINE='1.1.4.19'
+TRANSPORT_VERSION='1.1.4.20'
 OFFICIAL_SHA256='40aed1496de64cfef08950ff769e70d1901d4b1683b51bcab1bf90184bddfb05'
 BILBO_SHA256='e644d0c90ef78dd3b6de63f32312ce62b1240e3c3728cb67985dfc8836959246'
 RUN_SHA256='6cf890effed15f59d5bb4884f7664e776cd17ef8c08ff4a5bc3f1c38ace89875'
@@ -63,6 +64,10 @@ def write_package(path,entries):
     """Entries are (fixed source basename, fixed absolute target directory, bytes)."""
     info=[]
     with zipfile.ZipFile(path,'x',zipfile.ZIP_DEFLATED) as z:
+        # The vendor extractor does not create implicit parent directories.
+        for group in sorted({e[0] for e in entries}):
+            zi=zipfile.ZipInfo(group+'/',(2026,1,1,0,0,0));zi.create_system=3
+            zi.external_attr=((stat.S_IFDIR|0o755)<<16)|0x10;z.writestr(zi,b'')
         for group,name,target,data,execute in entries:
             if group not in ('bin','config') or not re.fullmatch(r'[A-Za-z0-9_.-]+',name):raise ValueError('Unsafe package name')
             if not re.fullmatch(r'/(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+',target):raise ValueError('Unsafe installation target')
@@ -81,6 +86,10 @@ def build(archive,binaries,output,directions='0,0',mount_mode='altaz'):
     output=Path(output);binaries=Path(binaries)
     if output.exists():raise ValueError('Output directory must not exist')
     original=official_startup(archive)
+    with zipfile.ZipFile(archive) as z:ledger=z.read('config/factory/firmware_version.json')
+    values=json.loads(ledger)
+    if values!={'buildVersion':19,'majorVersion':1,'minorVersion':1,'patchVersion':4}:
+        raise ValueError('Unexpected official version ledger')
     runtime=arm_binary(binaries/'bilbo')
     web=arm_binary(binaries/'dwarf-wifi-setup');probe=arm_binary(binaries/'dwarf-mini-motor-probe')
     # Include template identity so rebuilt tooling never collides with old bundles.
@@ -96,12 +105,51 @@ def build(archive,binaries,output,directions='0,0',mount_mode='altaz'):
     bundle=output/'mode-bundle'
     manifest=mini_mode.render(source,candidate,hashlib.md5(runtime).hexdigest(),bundle,directory,binaries,
                              directions,'unrestricted',None,mount_mode,BASELINE,False)
+    normalized=json.dumps(values,sort_keys=True,separators=(',',':'))
+    transport=dict(values,buildVersion=20)
+    normalized_transport=json.dumps(transport,sort_keys=True,separators=(',',':'))
+    # Run only at the next boot, after the vendor's post-install ledger write.
+    # Accept exactly the pinned baseline or this kit's one transport version.
+    ledger_restore=('''#!/bin/sh
+set -eu
+[ "$(id -u)" = 0 ]
+md5() { busybox md5sum "$1" | busybox awk '{print $1}'; }
+file=/userdata/config/factory/firmware_version.json
+source='''+directory+'''/stock-version.json
+[ ! -L "$file" ] && [ ! -L "$source" ]
+[ "$(md5 /userdata/bin/bilbo)" = '''+mini_mode.STOCK_MD5[BASELINE]+''' ]
+[ "$(md5 "$source")" = '''+hashlib.md5(ledger).hexdigest()+''' ]
+archive='''+directory+'''/stock-firmware.zip
+[ "$(md5 "$archive")" = 5bacf8c6c26fe6b908fede16eecfc30e ]
+current=$(busybox tr -d ' \\t\\r\\n' <"$file")
+case "$current" in
+ 'NORMAL_BASELINE'|'NORMAL_TRANSPORT') ;;
+ *) echo 'Unknown factory ledger; refusing version restoration' >&2;exit 1;;
+esac
+# Vendor upload cleanup deletes the previous full ZIP. Restore that exact ZIP
+# as well, so a subsequent official delta has its correct baseline input.
+cache=/userdata/firmware/dwarf_mini_upgrade_firmware_v1.1.4.19.zip
+if [ ! -f "$cache" ] || [ "$(md5 "$cache")" != 5bacf8c6c26fe6b908fede16eecfc30e ];then
+ cp "$archive" "$cache.alpaca-new"
+ [ "$(md5 "$cache.alpaca-new")" = 5bacf8c6c26fe6b908fede16eecfc30e ]
+ sync
+ mv "$cache.alpaca-new" "$cache"
+fi
+cp "$source" "$file.alpaca-new"
+chmod 644 "$file.alpaca-new"
+[ "$(md5 "$file.alpaca-new")" = '''+hashlib.md5(ledger).hexdigest()+''' ]
+sync
+mv "$file.alpaca-new" "$file"
+sync
+''').replace('NORMAL_BASELINE',normalized).replace('NORMAL_TRANSPORT',normalized_transport).encode()
     # Guard the additive startup against missing files and later vendor updates.
     required=['mode-control.sh','mode-health.sh','network.sh','stock-network.sh','dwarf-wifi-setup','dwarf-mini-motor-probe','boot-stop','run.sh.original']
     checks=['[ "$(md5 /userdata/bin/bilbo)" = '+mini_mode.STOCK_MD5[BASELINE]+' ]',
             '[ "$(md5 '+candidate+')" = '+hashlib.md5(runtime).hexdigest()+' ]']
     checks += ['[ "$(md5 '+directory+'/'+n+')" = '+hashlib.md5((bundle/n).read_bytes()).hexdigest()+' ]' for n in required]
     launcher=('#!/bin/sh\n. /etc/profile.d/RkEnv.sh\nmd5() { busybox md5sum "$1" 2>/dev/null | busybox awk \'{print $1}\'; }\n'
+              +'if [ "$(md5 '+directory+'/restore-ledger.sh)" != '+hashlib.md5(ledger_restore).hexdigest()+' ] || ! sh '+directory+'/restore-ledger.sh;then\n'
+              +' echo "Version restoration needs inspection; starting official Bilbo" >&2\n exec /userdata/bin/bilbo\nfi\n'
               +'if '+ ' &&\n   '.join(checks)+';then\n exec sh '+directory+'/mode-control.sh run\nfi\n'
               +'echo "Alpaca add-on incomplete or stock changed; starting official Bilbo" >&2\nexec /userdata/bin/bilbo\n').encode()
     new_run=original.replace(mini_mode.OLD,('sh '+directory+'/boot-launch.sh > /dev/null 2>&1 &\n').encode())
@@ -111,11 +159,35 @@ def build(archive,binaries,output,directions='0,0',mount_mode='altaz'):
         if n not in ('dwarf-wifi-setup','dwarf-mini-motor-probe'):
             payload[n]=payload[n].replace(previous.encode(),selected.encode())
     payload['run.sh']=new_run;payload['boot-launch.sh']=launcher
+    payload['stock-version.json']=ledger;payload['restore-ledger.sh']=ledger_restore
+    payload['stock-firmware.zip']=Path(archive).read_bytes()
+    remove_boot=('''#!/bin/sh
+set -eu
+. /etc/profile.d/RkEnv.sh
+directory='''+directory+'''
+original="$directory/run.sh.original"
+[ "$(busybox md5sum "$original" | busybox awk '{print $1}')" = '''+hashlib.md5(original).hexdigest()+''' ]
+if ! sh "$directory/restore-ledger.sh";then
+ echo 'Removal incomplete: factory ledger needs inspection' >&2
+ exec sh "$original"
+fi
+cp -p "$original" /userdata/run.sh.alpaca-remove
+chmod 755 /userdata/run.sh.alpaca-remove
+sync
+mv /userdata/run.sh.alpaca-remove /userdata/run.sh
+sync
+exec sh /userdata/run.sh
+''').encode()
+    payload['remove-on-boot.sh']=remove_boot
     # Helpers first, shutdown hook next, startup selector last. Canonical Bilbo
     # and the updater are never installation targets.
-    entries=[('config','bilbo',str(PurePosixPath(candidate).parent),runtime,True)]
+    # The vendor creates one target directory at a time, not missing parents.
+    # Seed both roots before any nested destination is processed.
+    entries=[('bin','openmini-root.marker','/userdata/openmini',b'DWARF Mini Alpaca\n',False),
+             ('bin','recovery-root.marker','/userdata/fw-recovery-alpaca11419',b'DWARF Mini Alpaca\n',False),
+             ('config','bilbo',str(PurePosixPath(candidate).parent),runtime,True)]
     for n,data in payload.items():
-        if n not in ('run.sh','activate.sh'):entries.append(('bin',n,directory,data,n!='run.sh.original'))
+        if n not in ('run.sh','activate.sh'):entries.append(('bin',n,directory,data,n not in ('stock-version.json','stock-firmware.zip')))
     hook=('#!/bin/sh\nexec sh '+directory+'/boot-stop "$@"\n').encode()
     restore=('#!/bin/sh\nexec sh '+directory+'/restore.sh "$@"\n').encode()
     entries += [('bin','S18openmini-stop','/etc/init.d',hook,True),
@@ -123,12 +195,17 @@ def build(archive,binaries,output,directions='0,0',mount_mode='altaz'):
                 ('bin','run.sh','/userdata',new_run,True)]
     install=write_package(output/'mini-alpaca-install.zip',entries)
     rollback=write_package(output/'mini-alpaca-remove.zip',[
+        ('bin','stock-firmware.zip',directory,Path(archive).read_bytes(),False),
+        ('bin','stock-version.json',directory,ledger,False),
+        ('bin','restore-ledger.sh',directory,ledger_restore,True),
+        ('bin','run.sh.original',directory,original,True),
+        ('bin','remove-on-boot.sh',directory,remove_boot,True),
         ('bin','S18openmini-stop','/etc/init.d',b'#!/bin/sh\nexit 0\n',True),
-        ('bin','run.sh','/userdata',original,True)])
-    report=dict(schema_version=1,baseline=BASELINE,device_id=4,device_directory=directory,candidate=candidate,
+        ('bin','run.sh','/userdata',('#!/bin/sh\nexec sh '+directory+'/remove-on-boot.sh\n').encode(),True)])
+    report=dict(schema_version=2,baseline=BASELINE,transport_version=TRANSPORT_VERSION,device_id=4,device_directory=directory,candidate=candidate,
                 official_sha256=OFFICIAL_SHA256,default_mode='stock',focuser_motion=False,
                 hardware_installation_verified=False,packages={'install':install,'remove':rollback},
-                transport_note='Vendor HTTP admission requires a greater numeric newVersion and advances the factory ledger, including for removal.')
+                transport_note='Next boot restores the pinned 1.1.4.19 ledger after the vendor writes transport version 1.1.4.20. Both install and removal use the same 19 -> 20 transport transition.')
     (output/'package.json').write_text(json.dumps(report,indent=2)+'\n',newline='\n')
     # Source and licenses travel beside binaries; no vendor executable is copied.
     with tarfile.open(output/'source.tar.gz','w:gz') as tar:
@@ -137,6 +214,7 @@ def build(archive,binaries,output,directions='0,0',mount_mode='altaz'):
                 return None if '__pycache__' in PurePosixPath(info.name).parts else info
             tar.add(ROOT/n,arcname='dwarfminialpaca/'+n,filter=clean)
     shutil.copy2(ROOT/'LICENSE',output/'LICENSE')
+    (output/'VENDOR_FIRMWARE.txt').write_text('The nested stock-firmware.zip is the unmodified DWARFLAB Mini 1.1.4.19 firmware.\nIt retains the manufacturer and third-party licenses; it is not licensed by this project.\nSource URL: https://global.dwarflabapp.com/dwarf-prod/system/fireware/version/4/dwarf_mini_upgrade_firmware_v1.1.4.19.zip\nSHA256: '+OFFICIAL_SHA256+'\n',newline='\n')
     shutil.copy2(ROOT/'docs/STOCK_INSTALL.md',output/'INSTALL.md')
     for n in ('stock_update.py','mini_mode.py'):shutil.copy2(ROOT/'tools'/n,output/n)
     # Rendering intermediates are private build inputs, not release contents.
@@ -160,7 +238,8 @@ def inspect_kit(kit,action):
         raise ValueError('Package checksum mismatch')
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         if z.testzip():raise ValueError('ZIP CRC failed')
-        expected={r['group']+'/'+r['name'] for r in row['files']} | {r['group']+'/update.json' for r in row['files']}
+        expected=({r['group']+'/'+r['name'] for r in row['files']} | {r['group']+'/update.json' for r in row['files']}
+                  | {r['group']+'/' for r in row['files']})
         if len(z.namelist())!=len(expected) or set(z.namelist())!=expected:raise ValueError('Unexpected ZIP contents')
         for r in row['files']:
             if digest(z.read(r['group']+'/'+r['name']))!=r['sha256']:raise ValueError('Payload checksum mismatch')
@@ -179,6 +258,10 @@ def device_version(base):
 def upload(kit,action,host,current,new,execute=False):
     host=str(ipaddress.IPv4Address(host));base='http://'+host+':8082'
     report,row,data=inspect_kit(kit,action)
+    if report.get('schema_version')!=2 or report.get('transport_version')!=TRANSPORT_VERSION:
+        raise ValueError('Rebuild a kit with first-boot version-ledger restoration')
+    if current!=BASELINE or new!=TRANSPORT_VERSION:
+        raise ValueError('This kit requires the exact 1.1.4.19 -> 1.1.4.20 transport transition; finish the previous boot first')
     if version_tuple(new)<=version_tuple(current):raise ValueError('newVersion must exceed the confirmed factory/update ledger')
     actual=device_version(base)
     if actual!=BASELINE:raise ValueError('Application version is not the pinned 1.1.4.19 baseline')
