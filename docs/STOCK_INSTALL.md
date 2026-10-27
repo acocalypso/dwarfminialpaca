@@ -1,7 +1,10 @@
 # Stock Mini installer (firmware 1.1.4.19)
 
-This is an **experimental, not yet device-installation-validated** add-on kit for
-a stock DWARF Mini running official **1.1.4.19**. No pre-existing Telnet or root
+This add-on targets a stock DWARF Mini running official **1.1.4.19**.
+Its HTTP install, startup, native camera/mount/filter operation and HTTP removal
+were validated on the development Mini upgraded to that baseline, including
+repeated installed boots and restoration of the original stock startup. A separate,
+previously unmodified unit remains the next controlled installation trial. No pre-existing Telnet or root
 SSH login is needed for uploading. Python 3.10+ on a Windows, macOS or Linux
 computer is sufficient; the upload tool uses only the standard library.
 
@@ -21,16 +24,19 @@ interrupted vendor update or hardware/storage fault.
 ## Current support
 
 Camera, mount, filters, CPU temperature, site/time input and EQ/AltAz selection
-come from the current native runtime. Hardware acceptance on 1.1.4.19 is still
-pending. **Focuser movement is not implemented**, even if your unit has a working
+come from the current native runtime. Camera exposure/ImageBytes, CPU temperature,
+site/time input, short manual movements on both axes and optical Dark/Astro
+filter response passed on 1.1.4.19. On-sky slew accuracy and EQ/TPPA remain
+unverified. **Focuser movement is not implemented**, even if your unit has a working
 focuser. This installer omits the mechanically damaged development unit's
 read-only focuser provider. A healthy focuser is not a reason to enable that
 provider or to guess its motion protocol.
 
 The official 1.1.4.19 archive changes `mcu/motor.bin` compared with 1.1.4.4.
 An unchanged inner updater does not prove unchanged motor protocol or behavior.
-The configured direction bits and native movement must therefore be validated
-on this firmware before this kit is offered as a supported release to other users.
+The configured direction bits and short native movements were validated on the
+development unit after that update. This does not establish every MCU command
+or per-unit calibration.
 
 ## Files
 

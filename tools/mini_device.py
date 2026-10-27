@@ -141,9 +141,11 @@ def main(argv=None):
     try:
         config=configuration(a.config,a.host,a.key,a.known_hosts,a.port)
         host=select_host(config)
-        commands=STATUS if a.action=='status' else {a.action:COMMANDS[a.action]}
-        if a.action!='status':
-            directory=active_mode_directory(config,host)
+        commands=dict(STATUS) if a.action=='status' else {a.action:COMMANDS[a.action]}
+        directory=active_mode_directory(config,host)
+        if a.action=='status' and directory:
+            commands['recovery']='sh '+directory+'/restore.sh --check'
+        elif a.action!='status':
             if directory:
                 scripts={'network-status':'network.sh status','rollback-check':'restore.sh --check',
                          'restore-stock':'restore.sh','power-restart':'reboot.sh --execute'}

@@ -106,6 +106,7 @@ def build(archive,binaries,output,directions='0,0',mount_mode='altaz'):
     manifest=mini_mode.render(source,candidate,hashlib.md5(runtime).hexdigest(),bundle,directory,binaries,
                              directions,'unrestricted',None,mount_mode,BASELINE,False)
     normalized=json.dumps(values,sort_keys=True,separators=(',',':'))
+    normalized_archive=json.dumps(values,separators=(',',':'))
     transport=dict(values,buildVersion=20)
     normalized_transport=json.dumps(transport,sort_keys=True,separators=(',',':'))
     # Run only at the next boot, after the vendor's post-install ledger write.
@@ -123,7 +124,7 @@ archive='''+directory+'''/stock-firmware.zip
 [ "$(md5 "$archive")" = 5bacf8c6c26fe6b908fede16eecfc30e ]
 current=$(busybox tr -d ' \\t\\r\\n' <"$file")
 case "$current" in
- 'NORMAL_BASELINE'|'NORMAL_TRANSPORT') ;;
+ 'NORMAL_BASELINE'|'NORMAL_ARCHIVE'|'NORMAL_TRANSPORT') ;;
  *) echo 'Unknown factory ledger; refusing version restoration' >&2;exit 1;;
 esac
 # Vendor upload cleanup deletes the previous full ZIP. Restore that exact ZIP
@@ -141,7 +142,7 @@ chmod 644 "$file.alpaca-new"
 sync
 mv "$file.alpaca-new" "$file"
 sync
-''').replace('NORMAL_BASELINE',normalized).replace('NORMAL_TRANSPORT',normalized_transport).encode()
+''').replace('NORMAL_BASELINE',normalized).replace('NORMAL_ARCHIVE',normalized_archive).replace('NORMAL_TRANSPORT',normalized_transport).encode()
     # Guard the additive startup against missing files and later vendor updates.
     required=['mode-control.sh','mode-health.sh','network.sh','stock-network.sh','dwarf-wifi-setup','dwarf-mini-motor-probe','boot-stop','run.sh.original']
     checks=['[ "$(md5 /userdata/bin/bilbo)" = '+mini_mode.STOCK_MD5[BASELINE]+' ]',
@@ -207,7 +208,7 @@ exec sh /userdata/run.sh
                 hardware_installation_verified=False,packages={'install':install,'remove':rollback},
                 transport_note='Next boot restores the pinned 1.1.4.19 ledger after the vendor writes transport version 1.1.4.20. Both install and removal use the same 19 -> 20 transport transition.')
     (output/'package.json').write_text(json.dumps(report,indent=2)+'\n',newline='\n')
-    # Source and licenses travel beside binaries; no vendor executable is copied.
+    # Project source is separate from the nested, unmodified vendor firmware.
     with tarfile.open(output/'source.tar.gz','w:gz') as tar:
         for n in ('src','include','tools','web','docs','Makefile','README.md','LICENSE','NOTICE','.gitattributes','.gitignore'):
             def clean(info):
@@ -263,6 +264,10 @@ def upload(kit,action,host,current,new,execute=False):
     if current!=BASELINE or new!=TRANSPORT_VERSION:
         raise ValueError('This kit requires the exact 1.1.4.19 -> 1.1.4.20 transport transition; finish the previous boot first')
     if version_tuple(new)<=version_tuple(current):raise ValueError('newVersion must exceed the confirmed factory/update ledger')
+    if action=='remove':
+        with urllib.request.urlopen('http://'+host+':11112/mode',timeout=8) as r:mode=json.load(r)
+        if not mode.get('available') or mode.get('pending') or mode.get('actual')!='stock' or mode.get('state')!='ready':
+            raise ValueError('Return to DWARFLAB mode and finish the handoff before removal')
     actual=device_version(base)
     if actual!=BASELINE:raise ValueError('Application version is not the pinned 1.1.4.19 baseline')
     metadata={'data':dict(deviceId=4,fileMd5=row['md5'],fileName=row['filename'],fileSize=len(data),
