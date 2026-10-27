@@ -3,9 +3,11 @@
 This add-on targets a stock DWARF Mini running official **1.1.4.19**.
 Its HTTP install, startup, native camera/mount/filter operation and HTTP removal
 were validated on the development Mini upgraded to that baseline, including
-repeated installed boots and restoration of the original stock startup. A separate,
-previously unmodified unit remains the next controlled installation trial. No pre-existing Telnet or root
-SSH login is needed for uploading. Python 3.10+ on a Windows, macOS or Linux
+repeated installed boots and restoration of the original stock startup. Installation
+on a separate, previously unmodified 1.1.4.19 Mini also passed: stock startup,
+stock/Alpaca handoff, physical camera connection, Bayer metadata and CPU
+temperature. Movement, image capture and removal on that second unit have not
+yet been tested. No pre-existing Telnet or root SSH login is needed for uploading. Python 3.10+ on a Windows, macOS or Linux
 computer is sufficient; the upload tool uses only the standard library.
 
 The installer adds the native Alpaca executable, browser, mode/network helpers,
