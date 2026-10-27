@@ -1,5 +1,9 @@
 # Building
 
+For a complete first-time walkthrough, including Windows/Ubuntu setup, the
+pinned compiler download and flashable ZIP creation, follow
+[Create the flashable ZIP: step by step](../README.md#create-the-flashable-zip-step-by-step).
+
 ## Host
 
 Use Linux/POSIX with a C11 compiler, Make, Python 3.10+ and POSIX threads.
