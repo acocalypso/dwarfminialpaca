@@ -66,7 +66,7 @@ wait_gone() {
 }
 record_started() {
     local p=$1 exe=$2 i=0
-    while [ "$i" -lt 20 ];do
+    while [ "$i" -lt 60 ];do
         alive "$p" || return 1
         [ "$(busybox readlink "$proc/$p/exe" 2>/dev/null)" != "$exe" ] || return 0
         i=$((i+1));sleep 0.05

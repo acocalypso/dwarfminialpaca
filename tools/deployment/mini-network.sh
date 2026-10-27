@@ -19,9 +19,12 @@ external_web=0
 
 stamp() { busybox awk '{print $22}' "$proc/$1/stat" 2>/dev/null; }
 record() {
-    p=$2
-    [ -r "$proc/$p/stat" ] || return 1
-    printf '%s %s %s\n' "$p" "$(stamp "$p")" "$(busybox readlink "$proc/$p/exe")" >"$state/$1.pid.new"
+    local recorded_pid=$2 recorded_born recorded_exe
+    recorded_born=$(stamp "$recorded_pid") || return 1
+    recorded_exe=$(busybox readlink "$proc/$recorded_pid/exe") || return 1
+    case "$recorded_born" in ''|*[!0-9]*) return 1;;esac
+    [ "$(stamp "$recorded_pid")" = "$recorded_born" ] || return 1
+    printf '%s %s %s\n' "$recorded_pid" "$recorded_born" "$recorded_exe" >"$state/$1.pid.new"
     mv "$state/$1.pid.new" "$state/$1.pid"
 }
 matches() {
@@ -59,9 +62,24 @@ ap_ready() {
         [ "$(cat "$sys/wlan1/operstate" 2>/dev/null)" = up ]
 }
 check() { matches service && ap_ready; }
+capture_dhcp() {
+    local candidate args
+    [ -s "$state/server.pid" ] || return 1
+    read -r candidate <"$state/server.pid" || return 1
+    case "$candidate" in ''|*[!0-9]*) return 1;;esac
+    [ "$(busybox readlink "$proc/$candidate/exe" 2>/dev/null)" = /userdata/bin/udhcpd ] &&
+        [ "$(busybox awk '{print $6}' "$proc/$candidate/stat" 2>/dev/null)" = "$candidate" ] || return 1
+    args=$(busybox tr '\000' ' ' <"$proc/$candidate/cmdline") || return 1
+    [ "$args" = "/userdata/bin/udhcpd $state/udhcpd.conf " ] || return 1
+    record dhcp "$candidate"
+}
 cleanup() {
     trap '' HUP INT TERM
     failed=0
+    # Stop a still-starting launcher before capturing a late daemon. Only the
+    # daemon using this owner's private config/PID file may be recovered.
+    stop_one dhcp_launcher || failed=1
+    matches dhcp || capture_dhcp || :
     for service in web dhcp hostapd lease station; do stop_one "$service" || failed=1; done
     # A corrupt/missing record must not turn an orphan into permission to start
     # a competing stock network owner. Keep the lock for explicit recovery.
@@ -93,7 +111,7 @@ stop)
     if matches service; then
         kill -TERM "$p"
         n=0
-        while matches service && [ "$n" -lt 120 ]; do n=$((n+1)); sleep 0.1; done
+        while matches service && [ "$n" -lt 300 ]; do n=$((n+1)); sleep 0.1; done
         matches service && { network_error stop_supervisor_timeout;echo 'Network service did not stop.'; exit 1; }
     fi
     # Retained child identities also permit recovery after a killed supervisor.
@@ -183,23 +201,19 @@ start_ap() {
     rm -f "$state/server.pid"
     /userdata/bin/udhcpd "$state/udhcpd.conf" >"$state/server.log" 2>&1 &
     launcher=$!
+    record dhcp_launcher "$launcher" 2>/dev/null || :
     n=0
     # The vendor udhcpd writes its PID both before and after daemon(). The
     # first PID may be the launcher, not the DHCP server we must join. The
     # verified vendor daemon becomes its own session leader. Validate that
     # final process directly, without depending on launcher/wrapper lifetime.
-    while [ "$n" -lt 30 ];do
+    while [ "$n" -lt 300 ];do
         n=$((n+1))
-        server=''
-        [ ! -s "$state/server.pid" ] || read -r server <"$state/server.pid"
-        case "$server" in ''|*[!0-9]*) sleep 0.1;continue;;esac
-        if [ "$(busybox readlink "$proc/$server/exe" 2>/dev/null)" = /userdata/bin/udhcpd ] &&
-           [ "$(busybox awk '{print $6}' "$proc/$server/stat" 2>/dev/null)" = "$server" ];then
-            record dhcp "$server"
-            if [ "$server" != "$launcher" ] &&
-               { [ ! -r "$proc/$launcher/stat" ] || [ "$(busybox awk '{print $3}' "$proc/$launcher/stat" 2>/dev/null)" = Z ]; };then
+        if capture_dhcp;then
+            if [ ! -r "$proc/$launcher/stat" ] || [ "$(busybox awk '{print $3}' "$proc/$launcher/stat" 2>/dev/null)" = Z ];then
                 wait "$launcher" 2>/dev/null || :
             fi
+            network_error none
             return 0
         fi
         sleep 0.1
