@@ -15,10 +15,13 @@ import tarfile
 
 ROOT=Path(__file__).resolve().parents[1]
 OLD = b'/userdata/bin/bilbo > /dev/null 2>&1 &\n'
+STOCK_MD5={'1.1.4.4':'558770715b26a9112d73d8eff2154242',
+           '1.1.4.19':'1bf16ed5f3fca85732caec7ba21ca9a1'}
 
 
 def render(run_sh,candidate,candidate_md5,output,device_directory,binary_directory,
-           directions=None,travel=None,time_server=None,mount_mode='altaz'):
+           directions=None,travel=None,time_server=None,mount_mode='altaz',baseline='1.1.4.4',focuser_readonly=True):
+    if baseline not in STOCK_MD5:raise ValueError('Unsupported stock baseline')
     if not re.fullmatch(r'/userdata/openmini/modes-[a-f0-9]{7,40}',device_directory):
         raise ValueError('Use a versioned /userdata/openmini/modes-<commit> directory')
     output=Path(output)
@@ -59,6 +62,7 @@ def render(run_sh,candidate,candidate_md5,output,device_directory,binary_directo
         '@MOUNT_MODE_ARGUMENTS@':'set -- "$@" --mini-mount-mode "$mount_mode"' if directions and travel else '# AltAz geometry remains the default.',
         '@MOUNT_MODE@':mount_mode,
         '@MOUNT_MODE_AVAILABLE@':'true' if directions and travel else 'false',
+        '@FOCUSER_ARGUMENTS@':'set -- "$@" --mini-focuser-readonly' if focuser_readonly else '# No physical focuser provider configured.',
     }
     files={'run.sh':selected,'run.sh.original':original}
     for name,source in {
@@ -74,6 +78,7 @@ def render(run_sh,candidate,candidate_md5,output,device_directory,binary_directo
         text=text.replace('/userdata/openmini/network.sh',device_directory+'/network.sh')
         text=text.replace('/userdata/openmini/dwarf-wifi-setup',device_directory+'/dwarf-wifi-setup')
         for key,value in values.items():text=text.replace(key,value)
+        text=text.replace(STOCK_MD5['1.1.4.4'],STOCK_MD5[baseline])
         # Site configuration remains shared across versioned controller bundles.
         text=text.replace('"$persistent/site.settings"','"/userdata/openmini/site.settings"')
         if re.search(r'@[A-Z_]+@',text):raise ValueError('Unresolved controller template')
@@ -84,7 +89,7 @@ def render(run_sh,candidate,candidate_md5,output,device_directory,binary_directo
         if len(data)<20 or data[:6]!=b'\x7fELF\x01\x01' or data[18:20]!=b'\x28\x00':
             raise ValueError('Expected little-endian ARM ELF for '+name)
         files[name]=data
-    manifest=dict(candidate=candidate,candidate_md5=candidate_md5,directions=directions,travel=travel,time_server=time_server,mount_mode=mount_mode)
+    manifest=dict(candidate=candidate,candidate_md5=candidate_md5,directions=directions,travel=travel,time_server=time_server,mount_mode=mount_mode,baseline=baseline,focuser_readonly=focuser_readonly)
     manifest.update(schema_version=2,device_directory=device_directory,default_mode='stock',
                     original_run_md5=values['@ORIGINAL_RUN_MD5@'],selected_run_md5=values['@RUN_MD5@'],
                     files={name:hashlib.sha256(data).hexdigest() for name,data in files.items()})
@@ -102,6 +107,8 @@ def main():
     render_parser.add_argument('--device-directory',required=True);render_parser.add_argument('--binary-directory',required=True,type=Path)
     render_parser.add_argument('--directions');render_parser.add_argument('--travel');render_parser.add_argument('--time-server')
     render_parser.add_argument('--mount-mode',choices=['altaz','eq-north','eq-south'],default='altaz')
+    render_parser.add_argument('--baseline',choices=sorted(STOCK_MD5),default='1.1.4.4')
+    render_parser.add_argument('--without-focuser',action='store_true')
     for action,description in [('stage','Upload assets without changing startup or applications'),
                                ('verify-staged','Read back and finish a previously uploaded bundle'),
                                ('activate','Select verified stock-default startup and recovery hooks')]:
@@ -115,7 +122,7 @@ def main():
     candidate_parser.add_argument('--execute',action='store_true')
     a=p.parse_args()
     if a.action=='render':
-        print(json.dumps(render(a.run_sh,a.candidate,a.candidate_md5,a.output,a.device_directory,a.binary_directory,a.directions,a.travel,a.time_server,a.mount_mode),indent=2))
+        print(json.dumps(render(a.run_sh,a.candidate,a.candidate_md5,a.output,a.device_directory,a.binary_directory,a.directions,a.travel,a.time_server,a.mount_mode,a.baseline,not a.without_focuser),indent=2))
     else:
         if not a.execute:p.error('Staging writes device files; add --execute intentionally')
         if a.action=='stage-candidate':report=stage_candidate(a.binary,a.device_path,a.config)
@@ -191,10 +198,12 @@ def stage(bundle,config_path,verify_only=False):
     directory=manifest['device_directory']
     startup_test=f'[ "$(digest /userdata/run.sh)" = {manifest["original_run_md5"]} ]'
     if verify_only:startup_test=f'case "$(digest /userdata/run.sh)" in {manifest["original_run_md5"]}|{manifest["selected_run_md5"]}) ;;*) exit 1;;esac'
+    baseline=manifest.get('baseline','1.1.4.4')
+    if baseline not in STOCK_MD5:raise ValueError('Unsupported stock baseline')
     preflight=f'''set -eu
 umask 077
 digest() {{ busybox md5sum "$1" | busybox awk '{{print $1}}'; }}
-[ ! -L /userdata/bin/bilbo ] && [ "$(digest /userdata/bin/bilbo)" = 558770715b26a9112d73d8eff2154242 ]
+[ ! -L /userdata/bin/bilbo ] && [ "$(digest /userdata/bin/bilbo)" = {STOCK_MD5[baseline]} ]
 [ ! -L {manifest['candidate']} ] && [ "$(digest {manifest['candidate']})" = {manifest['candidate_md5']} ]
 [ ! -L /userdata/run.sh ]
 {startup_test}

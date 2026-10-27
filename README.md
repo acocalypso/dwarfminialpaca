@@ -50,6 +50,10 @@ pinned SSH/recovery access. Persistent boot activation and broader field
 acceptance remain in progress; on-sky accuracy and complete ASCOM conformance
 are not established.
 
+For an experimental stock-device installation package requiring no Telnet, see
+[stock Mini 1.1.4.19 installation](docs/STOCK_INSTALL.md). Its version-ledger and
+rollback limitations must be reviewed before uploading.
+
 ## Source and license
 
 GPL-3.0-or-later; see [LICENSE](LICENSE) and [NOTICE](NOTICE). Extracted from
