@@ -27,6 +27,11 @@ focuser. This installer omits the mechanically damaged development unit's
 read-only focuser provider. A healthy focuser is not a reason to enable that
 provider or to guess its motion protocol.
 
+The official 1.1.4.19 archive changes `mcu/motor.bin` compared with 1.1.4.4.
+An unchanged inner updater does not prove unchanged motor protocol or behavior.
+The configured direction bits and native movement must therefore be validated
+on this firmware before this kit is offered as a supported release to other users.
+
 ## Files
 
 - `mini-alpaca-install.zip`: additive vendor-updater package.
