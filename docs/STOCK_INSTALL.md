@@ -17,8 +17,11 @@ recording the first PID loses the daemon. Startup now waits for launcher exit
 and the final daemon PID; local cleanup tests pass. On the second Mini, live
 startup instead reached `dhcp_identity_timeout`, followed by `unrecorded_udhcpd`
 and `recovery_failed`. The captured development-unit binary and local
-reproduction are insufficient to establish this unit's DHCP behavior. Its actual
-PID records and process identities must be inspected before further fixes.
+reproduction are insufficient to establish this unit's DHCP behavior. The read-only snapshot then confirmed a live `/userdata/bin/udhcpd` daemon
+with its final PID in `server.pid`, its own session ID, and no ownership record.
+The candidate startup now validates that daemon executable and session identity
+directly, rather than requiring launcher exit. Local startup/cleanup tests pass;
+this revised condition still requires live acceptance.
 Movement, image capture and removal on that second unit have not yet been tested. No pre-existing Telnet or root SSH login is needed for uploading. Python 3.10+ on a Windows, macOS or Linux
 computer is sufficient; the upload tool uses only the standard library.
 
