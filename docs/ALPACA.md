@@ -22,6 +22,12 @@ control is advertised.
 ## Mount and time
 
 Manual control requires validated yaw/pitch bits in `--mini-mount-directions`.
+Manual AxisRates exposes 0.000140625?18 degrees/second. Larger coordinate
+slews request 18 degrees/second, using coarser microsteps to stay within the MCU
+pulse-frequency range; a final fine-step correction preserves pointing
+resolution. Small GoTo corrections use fine steps at up to 2 degrees/second.
+Tracking and guiding retain their fine-step policy. Reconnect the mount after
+updating so clients refresh AxisRates, then select the desired manual rate.
 Coordinate operations require a known pointing sync, site and UTC. No pointing
 reference is invented on connect; disconnect, restart or uncertain feedback
 invalidates it. Equatorial slews require tracking enabled. Unsupported home/park

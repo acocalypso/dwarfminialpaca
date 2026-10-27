@@ -27,7 +27,7 @@ struct dw_mini_motor {
     int pending[2],completed[2],kind[2],goto_active,goto_failed,tracking;
     uint32_t executed[2];
     double stop_until[2];
-    double goto_deadline,hold_ra,hold_dec;
+    double goto_deadline,goto_target[2],hold_ra,hold_dec;
     double polar_epoch,polar_origin;
     int guiding;double guide_end,guide_deadline,guide_rate[2];
     int focus_motion,focus_owned,focus_fault,focus_limit,focus_position,focus_target,focus_direction;
@@ -35,6 +35,21 @@ struct dw_mini_motor {
 };
 enum { MANUAL, GOTO, TRACK, GUIDE };
 static const double quantum=0.0000703125;
+static const double maximum_rate=18.0;
+static double segment_quantum(const motor_protocol_run_fields *segment) {
+    return ldexp(quantum,segment->control>>1);
+}
+/* Ordinary MCU frequency words stay below 30000 Hz. Stock control packs
+ * direction in bit 0 and microstep code in bits 1..4; each code doubles
+ * degrees/pulse. Keep code 0 for fine motion and select coarser steps only
+ * when the requested angular rate cannot fit the ordinary frequency word. */
+static motor_protocol_run_fields rate_plan(dw_mini_motor *m,unsigned axis,double rate) {
+    unsigned code=0;double step=quantum;
+    while(floor(fabs(rate)/step)>28444 && code<8) {++code;step*=2;}
+    return (motor_protocol_run_fields){.motor_id=(uint8_t)(axis+1),
+        .control=(uint8_t)((code<<1)|(m->positive[axis]^(rate<0))),
+        .word_a=(uint16_t)fmax(2,fmin(28444,floor(fabs(rate)/step)))};
+}
 static void fail(dw_alpaca_reply *r,int code,const char *text) {
     r->error=code;r->has_value=r->image=0;snprintf(r->message,sizeof(r->message),"%s",text);
 }
@@ -69,7 +84,7 @@ void dw_mini_motor_feedback(dw_mini_motor *m,const motor_protocol_event *e) {
            (m->completed[a] && e->value==m->executed[a])))return;
         if(m->pending[a] && !m->completed[a] && e->value<=m->segment[a].count) {
             double sign=((m->segment[a].control&1)==m->positive[a])?1:-1;
-            m->model.position[a]+=sign*e->value*quantum;
+            m->model.position[a]+=sign*e->value*segment_quantum(&m->segment[a]);
             m->executed[a]=e->value;
             m->completed[a]=1;
         } else if(m->pending[a] || e->value) {m->model.referenced=0;m->tracking=0;m->fault[a]=1;}
@@ -81,13 +96,20 @@ void dw_mini_motor_feedback(dw_mini_motor *m,const motor_protocol_event *e) {
             fprintf(stderr,"Mini motor %u MCU moving=%d\n",e->motor_id,m->reported_busy[a]);
         } else if(e->tag=='D')fprintf(stderr,"Mini motor %u MCU completed count=%u\n",e->motor_id,(unsigned)e->value);
     }
-    if(e->tag==0x99) {m->fault[0]=m->fault[1]=1;m->focus_fault=1;}
+    if(e->tag==0x99) {
+        fprintf(stderr,"Mini MCU error value=%u\n",(unsigned)e->value);
+        m->fault[0]=m->fault[1]=1;m->focus_fault=1;
+    }
     if(e->has_motor && e->motor_id==3 && m->focus_owned) {
         if(e->tag=='L')m->focus_limit=1;
         else if(e->tag=='J' && e->flags)m->focus_fault=1;
     }
     else if(e->has_motor && e->motor_id>=1 && e->motor_id<=2 &&
-       (e->tag=='L' || (e->tag=='J' && e->flags)))m->fault[e->motor_id-1]=1;
+       (e->tag=='L' || (e->tag=='J' && e->flags))) {
+        fprintf(stderr,"Mini motor %u fault tag=%c flags=%u value=%u\n",
+            e->motor_id,e->tag,e->flags,(unsigned)e->value);
+        m->fault[e->motor_id-1]=1;
+    }
     if(m->fault[0] || m->fault[1]) {m->model.referenced=0;m->tracking=0;if(m->goto_active || m->guiding)m->goto_failed=1;}
 }
 static void feedback(void *v,const motor_protocol_event *e) {dw_mini_motor_feedback(v,e);}
@@ -207,12 +229,14 @@ static void polar_anchor(dw_mini_motor *m) {
     m->polar_epoch=moment(m);m->polar_origin=m->model.position[0];
 }
 static int run_segment(dw_mini_motor *m,unsigned a,double delta,double rate,int kind) {
-    double count=round(fabs(delta)/quantum);
+    /* Small corrections retain the original fine resolution. Coarse GoTo
+     * counts are followed by a fine residual before Slewing becomes false. */
+    if(kind!=GOTO || fabs(delta)<.1)rate=fmin(rate,28444*quantum);
+    motor_protocol_run_fields f=rate_plan(m,a,copysign(rate,delta));
+    double count=round(fabs(delta)/segment_quantum(&f));
     if(count<1)return 0;
     if(!isfinite(count) || count>INT32_MAX)return -1;
-    double hz=fmax(2,fmin(28444,floor(fabs(rate)/quantum)));
-    motor_protocol_run_fields f={.motor_id=(uint8_t)(a+1),
-        .control=(uint8_t)(m->positive[a]^(delta<0)),.word_a=(uint16_t)hz,.count=(uint32_t)count};
+    f.count=(uint32_t)count;
     m->segment[a]=f;m->kind[a]=kind;m->owned[a]=1;m->pending[a]=1;m->completed[a]=0;
     m->seen_busy[a]=0;m->segment_sent[a]=moment(m);
     if(m->ops.run(m->ops.context,&f)) {m->fault[a]=1;m->model.referenced=0;m->tracking=0;return -1;}
@@ -271,7 +295,7 @@ int dw_mini_motor_service(dw_mini_motor *m) {
         if(!active) {
             if(m->kind[a]!=MANUAL)continue;
             if(m->model.enabled && !m->completed[a]) {m->model.referenced=0;m->tracking=0;}
-            double next=m->model.position[a]+(m->requested[a]>0?1:-1)*m->segment[a].count*quantum;
+            double next=m->model.position[a]+copysign(m->segment[a].count*segment_quantum(&m->segment[a]),m->requested[a]);
             if(m->model.enabled && fabs(next)>m->model.travel[a]) {
                 (void)stop_axis(m,a);continue;
             }
@@ -279,6 +303,15 @@ int dw_mini_motor_service(dw_mini_motor *m) {
             m->pending[a]=1;m->completed[a]=0;
             if(m->ops.run(m->ops.context,&m->segment[a])) {
                 m->fault[a]=1;m->requested[a]=0;(void)stop_axis(m,a);m->fault[a]=1;status=-1;
+            }
+        }
+    }
+    if(m->goto_active && !m->goto_failed) {
+        for(unsigned a=0;a<2;++a)if(!m->owned[a]) {
+            double residual=m->goto_target[a]-m->model.position[a];
+            if(fabs(residual)>=quantum/2 && run_segment(m,a,residual,maximum_rate,GOTO)) {
+                m->goto_failed=1;m->tracking=0;status=-1;
+                (void)stop_axis(m,0);(void)stop_axis(m,1);break;
             }
         }
     }
@@ -454,7 +487,8 @@ static int point_request(dw_mini_motor *m,const dw_alpaca_request *q,dw_alpaca_r
              m->model.referenced?"Target exceeds configured session travel envelope":"Sync a known pointing reference before slewing");return 1;
     }
     m->goto_failed=0;m->goto_active=1;m->goto_deadline=moment(m)+3+
-        2*fmax(fabs(t[0]-m->model.position[0]),fabs(t[1]-m->model.position[1]));
+        2*fmax(fabs(t[0]-m->model.position[0]),fabs(t[1]-m->model.position[1]))/maximum_rate;
+    memcpy(m->goto_target,t,sizeof t);
     m->hold_ra=ra;m->hold_dec=dec;
     if(!horizontal) {
         pthread_mutex_lock(&m->controller->mutex);
@@ -462,7 +496,7 @@ static int point_request(dw_mini_motor *m,const dw_alpaca_request *q,dw_alpaca_r
         m->controller->native.target_ra_set=m->controller->native.target_dec_set=1;
         pthread_mutex_unlock(&m->controller->mutex);
     }
-    for(unsigned a=0;a<2;++a)if(run_segment(m,a,t[a]-m->model.position[a],1,GOTO)) {
+    for(unsigned a=0;a<2;++a)if(run_segment(m,a,t[a]-m->model.position[a],maximum_rate,GOTO)) {
         m->goto_failed=1;m->tracking=0;
         (void)stop_axis(m,0);(void)stop_axis(m,1);
         fail(r,DW_HARDWARE_UNAVAILABLE,"Slew command failed; reference invalidated");break;
@@ -566,7 +600,7 @@ static void request_device(void *v,const dw_alpaca_request *q,dw_alpaca_reply *r
             unsigned a;if(axis(q,&a,r))return;
             int enabled=a<2 && m->positive[0]>=0 && m->positive[1]>=0;
             if(!strcmp(member,"canmoveaxis"))value(r,enabled?"true":"false");
-            else value(r,enabled?"[{\"Minimum\":0.000140625,\"Maximum\":2}]":"[]");
+            else value(r,enabled?"[{\"Minimum\":0.000140625,\"Maximum\":18}]":"[]");
             return;
         }
         if(!focus && (!strcmp(member,"canslew") || !strcmp(member,"canslewasync") || !strcmp(member,"canslewaltaz") ||
@@ -649,7 +683,7 @@ static void request_device(void *v,const dw_alpaca_request *q,dw_alpaca_reply *r
     if(q->put && !strcmp(member,"moveaxis")) {
         if(m->guiding) {fail(r,DW_INVALID_OPERATION,"Abort pulse guiding before manual movement");return;}
         unsigned a;double rate;
-        if(axis(q,&a,r) || number(q,"Rate",-2,2,&rate,r))return;
+        if(axis(q,&a,r) || number(q,"Rate",-maximum_rate,maximum_rate,&rate,r))return;
         if(a==2) {fail(r,DW_NOT_IMPLEMENTED,"No tertiary axis");return;}
         if(rate==0) {
             if(stop_axis(m,a))fail(r,DW_HARDWARE_UNAVAILABLE,"Mount halt could not be verified");
@@ -667,14 +701,14 @@ static void request_device(void *v,const dw_alpaca_request *q,dw_alpaca_reply *r
         if(m->fault[a]) {fail(r,DW_HARDWARE_UNAVAILABLE,"Limit/error feedback requires verified halt before movement");return;}
         if(active && !m->owned[a]) {fail(r,DW_INVALID_OPERATION,"Axis motion is owned by another controller");return;}
         if(m->owned[a] && m->client[a]!=client) {fail(r,DW_INVALID_OPERATION,"Axis motion belongs to another Alpaca client");return;}
-        double hz=floor(fabs(rate)/0.0000703125);
-        if(hz<2 || hz>30000) {fail(r,DW_INVALID_VALUE,"Rate cannot be encoded in the ordinary MCU frequency range");return;}
+        motor_protocol_run_fields f=rate_plan(m,a,rate);
+        double hz=f.word_a;
+        if(fabs(rate)<2*quantum) {fail(r,DW_INVALID_VALUE,"Rate cannot be encoded in the ordinary MCU frequency range");return;}
         if(m->owned[a] && stop_axis(m,a)) {fail(r,DW_HARDWARE_UNAVAILABLE,"Previous motion could not be stopped");return;}
         /* Firmware-bounded segments prevent a killed process leaving an
          * indefinite run. Renew only after E reports the preceding halt. */
-        motor_protocol_run_fields f={.motor_id=(uint8_t)(a+1),.control=(uint8_t)(m->positive[a] ^ (rate<0)),
-            .word_a=(uint16_t)hz,.word_b=0,.count=(uint32_t)fmax(1,floor(hz*.25)),.mode=0};
-        if(m->model.enabled && fabs(m->model.position[a]+(rate>0?1:-1)*f.count*quantum)>m->model.travel[a]) {
+        f.count=(uint32_t)fmax(1,floor(hz*.25));
+        if(m->model.enabled && fabs(m->model.position[a]+copysign(f.count*segment_quantum(&f),rate))>m->model.travel[a]) {
             fail(r,DW_INVALID_OPERATION,"Manual movement exceeds configured session travel envelope");return;
         }
         m->owned[a]=1;m->requested[a]=rate;m->segment[a]=f;m->client[a]=client;m->last_contact[a]=moment(m);
