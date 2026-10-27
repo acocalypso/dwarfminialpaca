@@ -32,8 +32,9 @@ original startup copy and shutdown hook. It changes `/userdata/run.sh` to start
 the mode controller at boot. **Stock remains the default operating mode.** The
 controller starts the original Bilbo, and the browser lets you select Alpaca.
 Official Bilbo, its updater, Wi-Fi credentials, camera tuning, MCU firmware,
-bootloader, kernel and calibration files are not replaced. No Telnet daemon,
-user account, SSH key or password is installed.
+bootloader, kernel and calibration files are not replaced. The default kit adds
+no Telnet service, user account, SSH key or password. An explicit support build
+can enable the USB-address Telnet service described below.
 
 The startup launcher checks the pinned official application and required add-on
 files before launching the controller. Missing/mismatched files fall back to
@@ -189,3 +190,26 @@ live `udhcpd` process IDs, process statistics and executable paths. Byte fields
 use hexadecimal encoding to retain exact contents. Wi-Fi configuration, passwords
 and process command lines are excluded. This endpoint performs no actions and
 adds no remote shell or login credential.
+
+## Optional USB Telnet support
+
+Use `--usb-telnet` with the build command only when root troubleshooting access
+is wanted. This starts the existing BusyBox Telnet applet on **10.10.10.1:4444**
+with an unauthenticated root shell. It binds the USB address instead of listening
+on all addresses. No password, account or SSH key is changed. The init service
+waits independently for the USB address; it does not depend on Alpaca or Wi-Fi.
+Its process ownership is checked before stopping it.
+
+After the support package is uploaded and the Mini power-cycled, use MobaXterm
+**Telnet**, host `10.10.10.1`, port `4444`. The PC must have `10.10.10.2/24`.
+
+The ordinary `--action remove` preserves this support service. The support kit
+also contains `mini-alpaca-remove-with-support.zip`: upload using
+`--action remove-with-support` from stock mode to restore stock startup and
+disable Telnet at the next boot. This leaves an inert init stub. Neither removal
+mode disables any separately installed SSH or Telnet service.
+
+The captured Mini BusyBox was checked under emulation for foreground operation,
+custom port and address binding. Supervisor start/stop, duplicate start and
+waiting for USB passed local tests. Installation on the second Mini remains
+pending until the first live Telnet connection is verified.

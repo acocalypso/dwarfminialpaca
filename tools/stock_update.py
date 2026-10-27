@@ -82,7 +82,7 @@ def write_package(path,entries):
     return dict(filename=path.name,size=len(data),md5=hashlib.md5(data).hexdigest(),sha256=digest(data),files=info)
 
 
-def build(archive,binaries,output,directions='0,0',mount_mode='altaz'):
+def build(archive,binaries,output,directions='0,0',mount_mode='altaz',usb_telnet=False):
     output=Path(output);binaries=Path(binaries)
     if output.exists():raise ValueError('Output directory must not exist')
     original=official_startup(archive)
@@ -97,7 +97,7 @@ def build(archive,binaries,output,directions='0,0',mount_mode='altaz'):
     for f in sorted((ROOT/'tools/deployment').iterdir()):
         if f.is_file():identity.update(f.name.encode()+f.read_bytes())
     identity.update(Path(__file__).read_bytes());identity.update((ROOT/'tools/mini_mode.py').read_bytes())
-    identity.update((directions+mount_mode).encode());version=identity.hexdigest()[:12]
+    identity.update((directions+mount_mode+str(usb_telnet)).encode());version=identity.hexdigest()[:12]
     directory='/userdata/openmini/modes-'+version
     candidate='/userdata/fw-recovery-alpaca11419/candidate-'+version+'/bilbo'
     output.mkdir(parents=True)
@@ -194,19 +194,27 @@ exec sh /userdata/run.sh
     entries += [('bin','S18openmini-stop','/etc/init.d',hook,True),
                 ('bin','alpaca-restore-stock.sh','/userdata',restore,True),
                 ('bin','run.sh','/userdata',new_run,True)]
+    if usb_telnet:
+        entries.insert(-1,('bin','S20openmini-usb-telnet','/etc/init.d',
+                          (ROOT/'tools/deployment/mini-usb-telnet.sh').read_bytes(),True))
     install=write_package(output/'mini-alpaca-install.zip',entries)
-    rollback=write_package(output/'mini-alpaca-remove.zip',[
+    rollback_entries=[
         ('bin','stock-firmware.zip',directory,Path(archive).read_bytes(),False),
         ('bin','stock-version.json',directory,ledger,False),
         ('bin','restore-ledger.sh',directory,ledger_restore,True),
         ('bin','run.sh.original',directory,original,True),
         ('bin','remove-on-boot.sh',directory,remove_boot,True),
         ('bin','S18openmini-stop','/etc/init.d',b'#!/bin/sh\nexit 0\n',True),
-        ('bin','run.sh','/userdata',('#!/bin/sh\nexec sh '+directory+'/remove-on-boot.sh\n').encode(),True)])
+        ('bin','run.sh','/userdata',('#!/bin/sh\nexec sh '+directory+'/remove-on-boot.sh\n').encode(),True)]
+    rollback=write_package(output/'mini-alpaca-remove.zip',rollback_entries)
     report=dict(schema_version=2,baseline=BASELINE,transport_version=TRANSPORT_VERSION,device_id=4,device_directory=directory,candidate=candidate,
                 official_sha256=OFFICIAL_SHA256,default_mode='stock',focuser_motion=False,
                 hardware_installation_verified=False,packages={'install':install,'remove':rollback},
                 transport_note='Next boot restores the pinned 1.1.4.19 ledger after the vendor writes transport version 1.1.4.20. Both install and removal use the same 19 -> 20 transport transition.')
+    report['usb_telnet']=usb_telnet
+    if usb_telnet:
+        report['packages']['remove-with-support']=write_package(output/'mini-alpaca-remove-with-support.zip',
+            rollback_entries+[('bin','S20openmini-usb-telnet','/etc/init.d',b'#!/bin/sh\nexit 0\n',True)])
     (output/'package.json').write_text(json.dumps(report,indent=2)+'\n',newline='\n')
     # Project source is separate from the nested, unmodified vendor firmware.
     with tarfile.open(output/'source.tar.gz','w:gz') as tar:
@@ -264,7 +272,7 @@ def upload(kit,action,host,current,new,execute=False):
     if current!=BASELINE or new!=TRANSPORT_VERSION:
         raise ValueError('This kit requires the exact 1.1.4.19 -> 1.1.4.20 transport transition; finish the previous boot first')
     if version_tuple(new)<=version_tuple(current):raise ValueError('newVersion must exceed the confirmed factory/update ledger')
-    if action=='remove':
+    if action in ('remove','remove-with-support'):
         with urllib.request.urlopen('http://'+host+':11112/mode',timeout=8) as r:mode=json.load(r)
         if not mode.get('available') or mode.get('pending') or mode.get('actual')!='stock' or mode.get('state')!='ready':
             raise ValueError('Return to DWARFLAB mode and finish the handoff before removal')
@@ -293,12 +301,13 @@ def main():
     b=sub.add_parser('build');b.add_argument('--official-archive',type=Path,required=True)
     b.add_argument('--binary-directory',type=Path,required=True);b.add_argument('--output',type=Path,required=True)
     b.add_argument('--directions',default='0,0');b.add_argument('--mount-mode',choices=['altaz','eq-north','eq-south'],default='altaz')
+    b.add_argument('--usb-telnet',action='store_true',help='Opt-in USB-only root Telnet support on 10.10.10.1:4444')
     u=sub.add_parser('upload');u.add_argument('--kit',type=Path,required=True);u.add_argument('--host',required=True)
-    u.add_argument('--action',choices=['install','remove'],default='install');u.add_argument('--current-version',required=True)
+    u.add_argument('--action',choices=['install','remove','remove-with-support'],default='install');u.add_argument('--current-version',required=True)
     u.add_argument('--new-version',required=True);u.add_argument('--execute',action='store_true')
     a=p.parse_args()
     try:
-        if a.command=='build':r=build(a.official_archive,a.binary_directory,a.output,a.directions,a.mount_mode)
+        if a.command=='build':r=build(a.official_archive,a.binary_directory,a.output,a.directions,a.mount_mode,a.usb_telnet)
         else:r=upload(a.kit,a.action,a.host,a.current_version,a.new_version,a.execute)
         print(json.dumps(r,indent=2));return 0
     except (OSError,ValueError,RuntimeError,KeyError,zipfile.BadZipFile) as e:p.exit(1,str(e)+'\n')
