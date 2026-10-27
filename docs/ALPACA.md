@@ -74,7 +74,15 @@ accept the corresponding `--mount-mode` option. The default is `altaz`.
 
 In EQ mode the primary axis follows hour angle and the secondary follows
 declination. AlignmentMode reports Polar (1), not GermanPolar; no meridian flip
-is modeled. The selected hemisphere reverses the sky-to-axis mapping. Wiring
+is modeled. SideOfPier and DestinationSideOfPier are not implemented because
+the Mini has no German-equatorial pier-side model; clients may display
+**Unknown**. This does not indicate failed tracking. In NINA, open **Options ?
+Imaging ? Auto Meridian Flip** and turn **Use Telescope Side of Pier** off.
+Disable automatic meridian flips in your sequence (including the Meridian Flip
+trigger in Advanced Sequencer). Do not configure the Mini as German equatorial
+or rely on a meridian flip for cable clearance.
+
+The selected hemisphere reverses the sky-to-axis mapping. Wiring
 bits remain the separately validated physical directions. EQ assumes the base's
 primary axis has been physically aimed at the selected celestial pole, as in
 [DWARFLAB's EQ setup guide](https://help.dwarflab.com/en/docs/dwarf-mini-equatorial-setup-guide).
