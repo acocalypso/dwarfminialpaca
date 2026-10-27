@@ -9,6 +9,8 @@ stock-to-Alpaca handoff, physical camera connection, Bayer metadata and CPU
 temperature. The return to stock on that unit failed with `network_failed`,
 including a retry; USB/browser access remained available. A power cycle and
 network-cleanup diagnosis are required before calling its round trip validated.
+A normal power cycle recovered stock mode, its official HTTP API and Wi-Fi;
+the handoff defect remains unresolved.
 Movement, image capture and removal on that second unit have not yet been tested. No pre-existing Telnet or root SSH login is needed for uploading. Python 3.10+ on a Windows, macOS or Linux
 computer is sufficient; the upload tool uses only the standard library.
 
