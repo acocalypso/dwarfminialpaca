@@ -32,13 +32,22 @@ matches() {
         [ "$(busybox readlink "$proc/$p/exe" 2>/dev/null)" = "$exe" ] &&
         [ "$(busybox awk '{print $3}' "$proc/$p/stat" 2>/dev/null)" != Z ]
 }
+network_error() {
+    # Fixed service identifiers only; never publish daemon arguments or Wi-Fi secrets.
+    [ -d "$control" ] || return 0
+    printf '%s\n' "$1" >"$control/network.error.new"
+    mv "$control/network.error.new" "$control/network.error"
+}
 stop_one() {
     name=$1
     if matches "$name"; then
         kill -TERM "$p"
         n=0
         while matches "$name" && [ "$n" -lt 30 ]; do n=$((n+1)); sleep 0.1; done
-        matches "$name" && return 1
+        if matches "$name";then
+            network_error "stop_${name}_timeout"
+            return 1
+        fi
     fi
     rm -f "$state/$name.pid"
     return 0
@@ -60,8 +69,11 @@ cleanup() {
         [ "$(busybox awk '{print $3}' "${entry%comm}stat" 2>/dev/null)" = Z ] && continue
         name=$(cat "$entry" 2>/dev/null) || continue
         case "$name" in
-            wpa_supplicant|hostapd|udhcpc|udhcpd) failed=1;;
-            dwarf-wifi-setu) [ "$external_web" = 1 ] || failed=1;;
+            wpa_supplicant|hostapd|udhcpc|udhcpd)
+                network_error "unrecorded_${name}";failed=1;;
+            dwarf-wifi-setu) if [ "$external_web" != 1 ];then
+                network_error unrecorded_web;failed=1
+            fi;;
         esac
     done
     if [ "$failed" = 0 ]; then
@@ -77,11 +89,12 @@ status)
     timeout -t 3 wpa_cli -i wlan0 status 2>/dev/null | busybox grep -E '^(wpa_state|ip_address)=' || :
     exit 0;;
 stop)
+    network_error none
     if matches service; then
         kill -TERM "$p"
         n=0
         while matches service && [ "$n" -lt 120 ]; do n=$((n+1)); sleep 0.1; done
-        matches service && { echo 'Network service did not stop.'; exit 1; }
+        matches service && { network_error stop_supervisor_timeout;echo 'Network service did not stop.'; exit 1; }
     fi
     # Retained child identities also permit recovery after a killed supervisor.
     cleanup; exit $?;;

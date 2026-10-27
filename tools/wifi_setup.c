@@ -121,18 +121,30 @@ static int controller_available(void) {
     char *end;errno=0;unsigned long long start=strtoull(part,&end,10);
     return !errno && end!=part && !*end && start==born;
 }
+static void network_detail(char out[96]) {
+    strcpy(out,"none");
+    int fd=open("network.error",O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
+    if(fd<0)return;
+    char raw[96]={0};ssize_t n=read(fd,raw,sizeof raw-1);close(fd);
+    if(n<=0 || n==(ssize_t)sizeof raw-1)return;
+    raw[strcspn(raw,"\r\n")]=0;
+    if(!*raw)return;
+    for(const char *p=raw;*p;++p)if(!((*p>='a' && *p<='z') || *p=='_'))return;
+    strcpy(out,raw);
+}
 static void mode_reply(int fd) {
     const char *const modes[]={"stock","alpaca","none","unknown"};
     const char *const states[]={"ready","switching","error","starting","stopped"};
     const char *const errors[]={"none","stop_failed","network_failed","start_failed","identity_failed","recovery_failed"};
     const char *const geometries[]={"altaz","eq-north","eq-south"},*const booleans[]={"true","false"};
-    char actual[16],state[16],error[32],geometry[16],configured[8],json[320];
+    char actual[16],state[16],error[32],geometry[16],configured[8],detail[96],json[512];
     mode_value("mode.actual",modes,4,"unknown",actual,sizeof actual);
     mode_value("mode.state",states,5,"stopped",state,sizeof state);
     mode_value("mode.error",errors,6,"none",error,sizeof error);
     mode_value("mount.geometry",geometries,3,"altaz",geometry,sizeof geometry);
     mode_value("mount.available",booleans,2,"false",configured,sizeof configured);
-    snprintf(json,sizeof json,"{\"available\":%s,\"pending\":%s,\"actual\":\"%s\",\"state\":\"%s\",\"error\":\"%s\",\"mount_geometry\":\"%s\",\"mount_configured\":%s}\n",controller_available()?"true":"false",!access("mode.request",F_OK)?"true":"false",actual,state,error,geometry,configured);
+    network_detail(detail);
+    snprintf(json,sizeof json,"{\"available\":%s,\"pending\":%s,\"actual\":\"%s\",\"state\":\"%s\",\"error\":\"%s\",\"network_detail\":\"%s\",\"mount_geometry\":\"%s\",\"mount_configured\":%s}\n",controller_available()?"true":"false",!access("mode.request",F_OK)?"true":"false",actual,state,error,detail,geometry,configured);
     reply(fd,200,"application/json",json);
 }
 static int queue_mode(const char *body,const char *token) {

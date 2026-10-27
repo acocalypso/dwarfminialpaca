@@ -152,3 +152,21 @@ or polar calibration. The ZIP includes explicit directory entries and parent-dir
 which the vendor extractor requires. The builder verifies the official archive/startup/Bilbo/
 updater hashes and refuses a musl camera build. Package creation never contacts
 or changes a Mini.
+
+## Network handoff diagnosis
+
+`GET http://DEVICE_IP:11112/mode` includes `network_detail` in diagnostic builds.
+It reports a fixed service identifier when managed network shutdown times out
+or an unrecorded network owner remains. It does not expose Wi-Fi configuration
+or daemon arguments. `none` means no specific network-stop failure was recorded;
+it is not proof that every network operation succeeded.
+
+On Windows, configure the USB adapter from Administrator PowerShell. Replace
+`Ethernet 2` with the connected Mini adapter name:
+
+```powershell
+netsh interface ipv4 set address name="Ethernet 2" source=static address=10.10.10.2 mask=255.255.255.0 gateway=none store=persistent
+```
+
+The PC uses `10.10.10.2`; the Mini is `10.10.10.1`. Confirm the saved address with
+`Get-NetIPAddress -InterfaceAlias "Ethernet 2" -AddressFamily IPv4 -PolicyStore PersistentStore`.
