@@ -14,7 +14,11 @@ the handoff defect remains unvalidated on hardware. A diagnostic build identifie
 `unrecorded_udhcpd` after shutdown. The captured vendor DHCP server writes its
 PID file before and after daemonization; a local reproduction confirmed that
 recording the first PID loses the daemon. Startup now waits for launcher exit
-and the final daemon PID; local cleanup tests pass, with live acceptance pending.
+and the final daemon PID; local cleanup tests pass. On the second Mini, live
+startup instead reached `dhcp_identity_timeout`, followed by `unrecorded_udhcpd`
+and `recovery_failed`. The captured development-unit binary and local
+reproduction are insufficient to establish this unit's DHCP behavior. Its actual
+PID records and process identities must be inspected before further fixes.
 Movement, image capture and removal on that second unit have not yet been tested. No pre-existing Telnet or root SSH login is needed for uploading. Python 3.10+ on a Windows, macOS or Linux
 computer is sufficient; the upload tool uses only the standard library.
 
