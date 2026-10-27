@@ -1,31 +1,23 @@
 # Stock Mini installer (firmware 1.1.4.19)
 
 This add-on targets a stock DWARF Mini running official **1.1.4.19**.
-Its HTTP install, startup, native camera/mount/filter operation and HTTP removal
+HTTP installation, startup, native camera/mount/filter operation and HTTP removal
 were validated on the development Mini upgraded to that baseline, including
-repeated installed boots and restoration of the original stock startup. Installation
-on a separate, previously unmodified 1.1.4.19 Mini also passed: stock startup,
-stock-to-Alpaca handoff, physical camera connection, Bayer metadata and CPU
-temperature. The return to stock on that unit failed with `network_failed`,
-including a retry; USB/browser access remained available. A power cycle and
-network-cleanup diagnosis are required before calling its round trip validated.
-A normal power cycle recovered stock mode, its official HTTP API and Wi-Fi;
-the handoff defect remains unvalidated on hardware. A diagnostic build identified
-`unrecorded_udhcpd` after shutdown. The captured vendor DHCP server writes its
-PID file before and after daemonization; a local reproduction confirmed that
-recording the first PID loses the daemon. Startup now waits for launcher exit
-and the final daemon PID; local cleanup tests pass. On the second Mini, live
-startup instead reached `dhcp_identity_timeout`, followed by `unrecorded_udhcpd`
-and `recovery_failed`. The captured development-unit binary and local
-reproduction are insufficient to establish this unit's DHCP behavior. The read-only snapshot then confirmed a live `/userdata/bin/udhcpd` daemon
-with its final PID in `server.pid`, its own session ID, and no ownership record.
-The candidate startup now validates that daemon executable and session identity
-directly, rather than requiring launcher exit. Local startup/cleanup tests pass;
-this revised condition also failed live acceptance with `dhcp_identity_timeout`
-and `recovery_failed`. Further candidate installations are paused pending an
-execution trace on the development Mini with existing root access.
-Movement, image capture and removal on that second unit have not yet been tested. No pre-existing Telnet or root SSH login is needed for uploading. Python 3.10+ on a Windows, macOS or Linux
-computer is sufficient; the upload tool uses only the standard library.
+repeated installed boots and restoration of the original stock startup.
+
+On a separate, previously unmodified Mini, installation, stock startup,
+stock/Alpaca round trips, physical camera connection, Bayer metadata and CPU
+temperature passed. USB Telnet support also survived a power-controller reboot.
+Movement, image capture and removal on that second unit have not been tested.
+No pre-existing root login is needed for uploading. Python 3.10+ is sufficient;
+the upload tool uses only the standard library.
+
+The vendor DHCP server can take longer than three seconds to daemonize; about
+six seconds was observed on the second Mini. Startup waits up to 30 seconds for
+the final daemon and the controller allows 60 seconds for network readiness.
+Cleanup retains the launcher's identity and can recover a late daemon only when
+its executable, session identity and private configuration path match this
+network owner. Unidentified network processes still block the handoff.
 
 The installer adds the native Alpaca executable, browser, mode/network helpers,
 original startup copy and shutdown hook. It changes `/userdata/run.sh` to start
@@ -211,5 +203,6 @@ mode disables any separately installed SSH or Telnet service.
 
 The captured Mini BusyBox was checked under emulation for foreground operation,
 custom port and address binding. Supervisor start/stop, duplicate start and
-waiting for USB passed local tests. Installation on the second Mini remains
-pending until the first live Telnet connection is verified.
+waiting for USB passed local tests. Root Telnet access was verified on the
+second Mini over USB, remained available across mode handoffs and returned after
+a power-controller reboot. Port 4444 refused connections on its Wi-Fi address.
