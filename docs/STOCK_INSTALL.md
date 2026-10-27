@@ -178,3 +178,9 @@ netsh interface ipv4 set address name="Ethernet 2" source=static address=10.10.1
 
 The PC uses `10.10.10.2`; the Mini is `10.10.10.1`. Confirm the saved address with
 `Get-NetIPAddress -InterfaceAlias "Ethernet 2" -AddressFamily IPv4 -PolicyStore PersistentStore`.
+
+`GET /network-diagnostics` in support builds returns fixed DHCP PID records and
+live `udhcpd` process IDs, process statistics and executable paths. Byte fields
+use hexadecimal encoding to retain exact contents. Wi-Fi configuration, passwords
+and process command lines are excluded. This endpoint performs no actions and
+adds no remote shell or login credential.

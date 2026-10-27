@@ -2,6 +2,7 @@
 /* Local setup UI. Queues a config; only the independent network owner applies it. */
 #include <arpa/inet.h>
 #include <errno.h>
+#include <dirent.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <poll.h>
@@ -147,6 +148,43 @@ static void mode_reply(int fd) {
     snprintf(json,sizeof json,"{\"available\":%s,\"pending\":%s,\"actual\":\"%s\",\"state\":\"%s\",\"error\":\"%s\",\"network_detail\":\"%s\",\"mount_geometry\":\"%s\",\"mount_configured\":%s}\n",controller_available()?"true":"false",!access("mode.request",F_OK)?"true":"false",actual,state,error,detail,geometry,configured);
     reply(fd,200,"application/json",json);
 }
+/* Fixed read-only support data. Hex preserves exact bytes without JSON escaping;
+ * configuration contents and daemon command lines are deliberately excluded. */
+static void bytes_hex(char *out,const unsigned char *data,size_t n) {
+    static const char digits[]="0123456789abcdef";
+    for(size_t i=0;i<n;++i) {out[2*i]=digits[data[i]>>4];out[2*i+1]=digits[data[i]&15];}
+    out[2*n]=0;
+}
+static void file_hex(const char *path,char out[1025]) {
+    unsigned char data[512];out[0]=0;
+    int fd=open(path,O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);if(fd<0)return;
+    ssize_t n=read(fd,data,sizeof data);close(fd);
+    if(n>0)bytes_hex(out,data,(size_t)n);
+}
+static void network_diagnostics(int fd) {
+    char server[1025],record[1025],json[24576],boot[1025];
+    file_hex("/tmp/openmini-network/server.pid",server);
+    file_hex("/tmp/openmini-network/dhcp.pid",record);
+    file_hex("/proc/sys/kernel/random/boot_id",boot);
+    size_t used=(size_t)snprintf(json,sizeof json,"{\"boot_id_hex\":\"%s\",\"server_pid_hex\":\"%s\",\"dhcp_record_hex\":\"%s\",\"processes\":[",boot,server,record);
+    DIR *dir=opendir("/proc");struct dirent *entry;unsigned count=0;
+    while(dir && (entry=readdir(dir)) && count<16) {
+        if(!*entry->d_name || strspn(entry->d_name,"0123456789")!=strlen(entry->d_name))continue;
+        char path[320],name[32]={0};
+        snprintf(path,sizeof path,"/proc/%s/comm",entry->d_name);
+        int input=open(path,O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);if(input<0)continue;
+        ssize_t n=read(input,name,sizeof name-1);close(input);
+        if(n<=0 || strcmp(name,"udhcpd\n"))continue;
+        char stat[1025],exe[1025];unsigned char target[512];
+        snprintf(path,sizeof path,"/proc/%s/stat",entry->d_name);file_hex(path,stat);
+        snprintf(path,sizeof path,"/proc/%s/exe",entry->d_name);
+        n=readlink(path,(char *)target,sizeof target);exe[0]=0;if(n>0)bytes_hex(exe,target,(size_t)n);
+        if(used+2300>=sizeof json)break;
+        used+=(size_t)snprintf(json+used,sizeof json-used,"%s{\"pid\":%lu,\"stat_hex\":\"%s\",\"exe_hex\":\"%s\"}",count?",":"",strtoul(entry->d_name,NULL,10),stat,exe);++count;
+    }
+    if(dir)closedir(dir);
+    snprintf(json+used,sizeof json-used,"]}\n");reply(fd,200,"application/json",json);
+}
 static int queue_mode(const char *body,const char *token) {
     char supplied[65]="",mode[16]="",idle[8]="",geometry[16]="";unsigned seen=0;
     while(*body) {
@@ -278,6 +316,7 @@ static void client(int fd,const char *token) {
     }
     if(!strcmp(method,"GET") && !length && !strcmp(path,"/scan")) {scan_reply(fd);return;}
     if(!strcmp(method,"GET") && !length && !strcmp(path,"/mode")) {mode_reply(fd);return;}
+    if(!strcmp(method,"GET") && !length && !strcmp(path,"/network-diagnostics")) {network_diagnostics(fd);return;}
     if(strcmp(method,"POST") || (strcmp(path,"/join") && strcmp(path,"/scan") && strcmp(path,"/mode"))) {reply(fd,404,"text/plain","Not found");return;}
     char expected[160];snprintf(expected,sizeof expected,"http://%s",host);
     if((origin_seen && strcmp(origin,expected)) || !length_seen || !type || !length) {reply(fd,403,"text/plain","Invalid form origin or type");return;}
