@@ -203,10 +203,8 @@ If the checksum fails, stop; do not edit the builder's expected hash to bypass i
 
 ### 7. Generate the install and removal ZIPs
 
-Choose **one** command block below. The output directory must not exist yet;
-running both blocks with the same output path will fail by design.
-
-**For a Mini with a mechanically healthy focuser**, enable the physical focuser:
+The following command creates a kit for a fully functional Mini, including
+physical focuser control. The output directory must not exist yet.
 
 ```bash
 python3 tools/stock_update.py build \
@@ -216,18 +214,7 @@ python3 tools/stock_update.py build \
   --directions 0,0 --mount-mode altaz --focuser-motion
 ```
 
-**For a damaged focuser, or to leave physical focusing disabled**, use:
-
-```bash
-python3 tools/stock_update.py build \
-  --official-archive artifacts/vendor/dwarf_mini_upgrade_firmware_v1.1.4.19.zip \
-  --binary-directory build/uclibc \
-  --output artifacts/mini-stock-kit \
-  --directions 0,0 --mount-mode altaz
-```
-
-The second command omits the physical focuser provider; it does not enable a
-simulated focuser. Both commands print a JSON package summary when successful.
+The command prints a JSON package summary when successful.
 
 `--directions 0,0` is the direction profile used for the validated Mini setup;
 it does not establish an arbitrary unit's mechanical or optical calibration.
@@ -347,7 +334,7 @@ page can scan Wi-Fi networks and join a router or mobile hotspot.
 - IMX662 tele RAW camera, ImageBytes/JSON transfers and CPU temperature.
 - Mount manual control, pointing sync, coordinate slews, tracking and pulse guiding.
 - Asynchronous GPIO filter selection; reported position represents command history.
-- Native absolute focuser on healthy units; separate read-only mode for damaged units.
+- Native absolute focuser with motor position feedback.
 - Client-supplied UTC/location, persistent site settings and optional application UTC sync.
 
 See [Alpaca behavior](docs/ALPACA.md) and [architecture](docs/ARCHITECTURE.md).
