@@ -18,7 +18,7 @@ OLD = b'/userdata/bin/bilbo > /dev/null 2>&1 &\n'
 
 
 def render(run_sh,candidate,candidate_md5,output,device_directory,binary_directory,
-           directions=None,travel=None,time_server=None):
+           directions=None,travel=None,time_server=None,mount_mode='altaz'):
     if not re.fullmatch(r'/userdata/openmini/modes-[a-f0-9]{7,40}',device_directory):
         raise ValueError('Use a versioned /userdata/openmini/modes-<commit> directory')
     output=Path(output)
@@ -29,6 +29,10 @@ def render(run_sh,candidate,candidate_md5,output,device_directory,binary_directo
         raise ValueError('Expected candidate MD5')
     if directions is not None and not re.fullmatch(r'[01],[01]', directions):
         raise ValueError('Directions must be independently validated yaw,pitch bits')
+    if mount_mode not in ('altaz','eq-north','eq-south'):
+        raise ValueError('Mount mode must be altaz, eq-north or eq-south')
+    if mount_mode!='altaz' and (directions is None or travel is None):
+        raise ValueError('EQ mode requires directions and travel configuration')
     if travel is not None:
         if directions is None or (travel!='unrestricted' and not re.fullmatch(r'[0-9]+(?:\.[0-9]+)?,[0-9]+(?:\.[0-9]+)?', travel)):
             raise ValueError('Travel requires directions and explicit yaw,pitch degrees')
@@ -52,6 +56,9 @@ def render(run_sh,candidate,candidate_md5,output,device_directory,binary_directo
         '@DIRECTION_ARGUMENTS@':('set -- "$@" --mini-mount-directions '+directions) if directions else '# Manual motion remains gated.',
         '@TRAVEL_ARGUMENTS@':('set -- "$@" --mini-mount-unrestricted' if travel=='unrestricted' else 'set -- "$@" --mini-mount-travel '+travel) if travel else '# Coordinate slews remain gated.',
         '@TIME_ARGUMENTS@':('set -- "$@" --time-server '+time_server) if time_server else '# Client UTC provisioning remains available.',
+        '@MOUNT_MODE_ARGUMENTS@':'set -- "$@" --mini-mount-mode "$mount_mode"' if directions and travel else '# AltAz geometry remains the default.',
+        '@MOUNT_MODE@':mount_mode,
+        '@MOUNT_MODE_AVAILABLE@':'true' if directions and travel else 'false',
     }
     files={'run.sh':selected,'run.sh.original':original}
     for name,source in {
@@ -77,7 +84,7 @@ def render(run_sh,candidate,candidate_md5,output,device_directory,binary_directo
         if len(data)<20 or data[:6]!=b'\x7fELF\x01\x01' or data[18:20]!=b'\x28\x00':
             raise ValueError('Expected little-endian ARM ELF for '+name)
         files[name]=data
-    manifest=dict(candidate=candidate,candidate_md5=candidate_md5,directions=directions,travel=travel,time_server=time_server)
+    manifest=dict(candidate=candidate,candidate_md5=candidate_md5,directions=directions,travel=travel,time_server=time_server,mount_mode=mount_mode)
     manifest.update(schema_version=2,device_directory=device_directory,default_mode='stock',
                     original_run_md5=values['@ORIGINAL_RUN_MD5@'],selected_run_md5=values['@RUN_MD5@'],
                     files={name:hashlib.sha256(data).hexdigest() for name,data in files.items()})
@@ -94,6 +101,7 @@ def main():
     render_parser.add_argument('--candidate-md5',required=True);render_parser.add_argument('--output',required=True,type=Path)
     render_parser.add_argument('--device-directory',required=True);render_parser.add_argument('--binary-directory',required=True,type=Path)
     render_parser.add_argument('--directions');render_parser.add_argument('--travel');render_parser.add_argument('--time-server')
+    render_parser.add_argument('--mount-mode',choices=['altaz','eq-north','eq-south'],default='altaz')
     for action,description in [('stage','Upload assets without changing startup or applications'),
                                ('verify-staged','Read back and finish a previously uploaded bundle'),
                                ('activate','Select verified stock-default startup and recovery hooks')]:
@@ -107,7 +115,7 @@ def main():
     candidate_parser.add_argument('--execute',action='store_true')
     a=p.parse_args()
     if a.action=='render':
-        print(json.dumps(render(a.run_sh,a.candidate,a.candidate_md5,a.output,a.device_directory,a.binary_directory,a.directions,a.travel,a.time_server),indent=2))
+        print(json.dumps(render(a.run_sh,a.candidate,a.candidate_md5,a.output,a.device_directory,a.binary_directory,a.directions,a.travel,a.time_server,a.mount_mode),indent=2))
     else:
         if not a.execute:p.error('Staging writes device files; add --execute intentionally')
         if a.action=='stage-candidate':report=stage_candidate(a.binary,a.device_path,a.config)

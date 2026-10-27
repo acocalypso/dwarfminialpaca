@@ -28,6 +28,7 @@ struct dw_mini_motor {
     uint32_t executed[2];
     double stop_until[2];
     double goto_deadline,hold_ra,hold_dec;
+    double polar_epoch,polar_origin;
     int guiding;double guide_end,guide_deadline,guide_rate[2];
 };
 enum { MANUAL, GOTO, TRACK, GUIDE };
@@ -142,8 +143,17 @@ static int sky(dw_mini_motor *m,double *lat,double *lon,double *utc) {
 }
 static int equatorial(dw_mini_motor *m,double *ra,double *dec) {
     double lat,lon,utc,alt,az;
-    return sky(m,&lat,&lon,&utc) || dw_mount_model_horizontal(&m->model,&alt,&az) ||
-        dw_horizontal_to_equatorial(alt,az,lat,lon,utc,ra,dec);
+    if(sky(m,&lat,&lon,&utc) || dw_mount_model_horizontal(&m->model,&alt,&az))return -1;
+    if(!m->model.polar)return dw_horizontal_to_equatorial(alt,az,lat,lon,utc,ra,dec);
+    *ra=fmod(dw_local_sidereal_time(lon,utc)-az/15+48,24);*dec=alt;return 0;
+}
+static int sky_axes(dw_mini_motor *m,double ra,double dec,double lat,double lon,double utc,double *a,double *z) {
+    if(!m->model.polar)return dw_equatorial_to_horizontal(ra*15,dec,lat,lon,utc,a,z);
+    *a=dec;*z=fmod((dw_local_sidereal_time(lon,utc)-ra)*15+720,360);
+    return isfinite(*a) && isfinite(*z)?0:-1;
+}
+static void polar_anchor(dw_mini_motor *m) {
+    m->polar_epoch=moment(m);m->polar_origin=m->model.position[0];
 }
 static int run_segment(dw_mini_motor *m,unsigned a,double delta,double rate,int kind) {
     double count=round(fabs(delta)/quantum);
@@ -160,7 +170,7 @@ static int run_segment(dw_mini_motor *m,unsigned a,double delta,double rate,int 
 int dw_mini_motor_service(dw_mini_motor *m) {
     if(!m) {errno=EINVAL;return -1;}
     if(pthread_mutex_trylock(&m->controller->aux_mutex))return 0;
-    int status=0;
+    int status=0,was_goto=m->goto_active,was_guiding=m->guiding;
     if(m->opened && m->initialized) {
         int received=motor_session_receive(&m->session,1);
         if(received<0 && errno!=ETIMEDOUT)m->fault[0]=m->fault[1]=1;
@@ -175,6 +185,7 @@ int dw_mini_motor_service(dw_mini_motor *m) {
             if(m->kind[a]==GOTO || m->kind[a]==GUIDE) {m->goto_failed=1;m->tracking=0;}
             if(fault) {m->tracking=0;m->model.referenced=0;}
             if(stop_axis(m,a))status=-1;
+            if(a==0 && m->kind[a]==MANUAL)polar_anchor(m);
             if(fault)m->fault[a]=1;
             continue;
         }
@@ -221,10 +232,24 @@ int dw_mini_motor_service(dw_mini_motor *m) {
     }
     if(m->goto_active && !m->owned[0] && !m->owned[1])m->goto_active=0;
     if(m->guiding && !m->owned[0] && !m->owned[1] && moment(m)>=m->guide_end)m->guiding=0;
-    if(m->tracking && !m->guiding && !m->goto_active && !m->fault[0] && !m->fault[1] &&
+    if((was_goto && !m->goto_active) || (was_guiding && !m->guiding))polar_anchor(m);
+    if(m->model.polar && m->tracking && !m->guiding && !m->goto_active && !m->fault[0] && !m->fault[1] &&
+       !(m->owned[0] && m->kind[0]==MANUAL)) {
+        /* Polar tracking is mechanical: it needs no solved sky reference.
+         * Keep an accumulated target so quantization never loses sidereal time. */
+        double target=m->polar_origin+m->model.polar*(360.0/86164.0905)*(moment(m)-m->polar_epoch);
+        if(!isfinite(target) || fabs(target)>m->model.travel[0]) {
+            m->tracking=0;m->goto_failed=1;
+            if(m->owned[0] && m->kind[0]==TRACK)(void)stop_axis(m,0);
+        } else if(!m->owned[0]) {
+            double delta=target-m->model.position[0];
+            if(fabs(delta)>quantum && run_segment(m,0,delta,fabs(delta)/.1,TRACK))status=-1;
+        }
+    }
+    if(!m->model.polar && m->tracking && !m->guiding && !m->goto_active && !m->fault[0] && !m->fault[1] &&
        !(m->owned[0] && m->kind[0]==MANUAL) && !(m->owned[1] && m->kind[1]==MANUAL)) {
         double lat,lon,utc,alt,az,t[2];
-        if(sky(m,&lat,&lon,&utc) || dw_equatorial_to_horizontal(m->hold_ra*15,m->hold_dec,lat,lon,utc,&alt,&az) ||
+        if(sky(m,&lat,&lon,&utc) || sky_axes(m,m->hold_ra,m->hold_dec,lat,lon,utc,&alt,&az) ||
            dw_mount_model_target(&m->model,alt,az,t)) {
             m->tracking=0;m->goto_failed=1;
             for(unsigned a=0;a<2;++a)if(m->owned[a] && m->kind[a]==TRACK)(void)stop_axis(m,a);
@@ -285,8 +310,13 @@ static int point_request(dw_mini_motor *m,const dw_alpaca_request *q,dw_alpaca_r
     if(!q->put && (!strcmp(s,"altitude") || !strcmp(s,"azimuth") ||
        !strcmp(s,"rightascension") || !strcmp(s,"declination"))) {
         double a,z;
-        int eq=!strcmp(s,"rightascension") || !strcmp(s,"declination");
-        if((eq?equatorial(m,&a,&z):dw_mount_model_horizontal(&m->model,&a,&z)))
+        int eq=!strcmp(s,"rightascension") || !strcmp(s,"declination"),bad;
+        if(!eq && m->model.polar) {
+            double ra,dec,lat,lon,utc;
+            bad=equatorial(m,&ra,&dec) || sky(m,&lat,&lon,&utc) ||
+                dw_equatorial_to_horizontal(ra*15,dec,lat,lon,utc,&a,&z);
+        } else bad=eq?equatorial(m,&a,&z):dw_mount_model_horizontal(&m->model,&a,&z);
+        if(bad)
             fail(r,DW_VALUE_NOT_SET,"Sync a known pointing reference and set site/UTC before sky coordinates");
         else {char out[64];snprintf(out,sizeof(out),"%.12g",(!strcmp(s,"altitude") || !strcmp(s,"rightascension"))?a:z);value(r,out);}
         return 1;
@@ -298,9 +328,10 @@ static int point_request(dw_mini_motor *m,const dw_alpaca_request *q,dw_alpaca_r
             m->tracking=0;m->guiding=0;
             for(unsigned a=0;a<2;++a)if(m->owned[a] && (m->kind[a]==TRACK || m->kind[a]==GUIDE) && stop_axis(m,a))
                 {m->goto_failed=1;fail(r,DW_HARDWARE_UNAVAILABLE,"Tracking halt failed");}
-        } else if(m->owned[0] || m->owned[1])fail(r,DW_INVALID_OPERATION,"Stop movement before enabling tracking");
-        else if(equatorial(m,&m->hold_ra,&m->hold_dec))fail(r,DW_VALUE_NOT_SET,"Tracking needs a synced reference and site/UTC");
-        else {m->tracking=1;m->goto_failed=0;}
+        } else if(m->tracking) { /* Already enabled; the tracking worker may own an axis. */ }
+        else if(m->owned[0] || m->owned[1])fail(r,DW_INVALID_OPERATION,"Stop movement before enabling tracking");
+        else if(!m->model.polar && equatorial(m,&m->hold_ra,&m->hold_dec))fail(r,DW_VALUE_NOT_SET,"Tracking needs a synced reference and site/UTC");
+        else {m->tracking=1;m->goto_failed=0;polar_anchor(m);}
         return 1;
     }
     int sync=!strcmp(s,"synctoaltaz") || !strcmp(s,"synctocoordinates") || !strcmp(s,"synctotarget");
@@ -322,6 +353,13 @@ static int point_request(dw_mini_motor *m,const dw_alpaca_request *q,dw_alpaca_r
         if(m->tracking) {fail(r,DW_INVALID_OPERATION,"Horizontal slew/sync requires Tracking=false");return 1;}
         if(number(q,"Altitude",-90,90,&alt,r) || number(q,"Azimuth",0,360,&az,r))return 1;
         if(az>=360) {fail(r,DW_INVALID_VALUE,"Azimuth must be below 360 degrees");return 1;}
+        if(m->model.polar) {
+            double a=alt,z=az;
+            if(sky(m,&lat,&lon,&utc) || dw_horizontal_to_equatorial(a,z,lat,lon,utc,&ra,&dec) ||
+               sky_axes(m,ra,dec,lat,lon,utc,&alt,&az)) {
+                fail(r,DW_VALUE_NOT_SET,"Set site/UTC before horizontal coordinates in EQ mode");return 1;
+            }
+        }
     } else {
         if(target) {
             pthread_mutex_lock(&m->controller->mutex);dw_native *n=&m->controller->native;
@@ -331,7 +369,7 @@ static int point_request(dw_mini_motor *m,const dw_alpaca_request *q,dw_alpaca_r
         } else if(number(q,"RightAscension",0,24,&ra,r) || number(q,"Declination",-90,90,&dec,r))return 1;
         if(ra>=24) {fail(r,DW_INVALID_VALUE,"Right ascension must be below 24 hours");return 1;}
         if(sky(m,&lat,&lon,&utc)) {fail(r,DW_VALUE_NOT_SET,"Set UTCDate, SiteLatitude and SiteLongitude first");return 1;}
-        if(dw_equatorial_to_horizontal(ra*15,dec,lat,lon,utc,&alt,&az)) {
+        if(sky_axes(m,ra,dec,lat,lon,utc,&alt,&az)) {
             fail(r,DW_INVALID_VALUE,"Target is at a coordinate singularity");return 1;
         }
         if(slew && !m->model.referenced) {
@@ -342,6 +380,12 @@ static int point_request(dw_mini_motor *m,const dw_alpaca_request *q,dw_alpaca_r
     if(sync) {
         if(dw_mount_model_sync(&m->model,alt,az))fail(r,DW_INVALID_VALUE,"Invalid pointing reference");
         else if(m->tracking) {m->hold_ra=ra;m->hold_dec=dec;}
+        if(!r->error) {
+            pthread_mutex_lock(&m->controller->mutex);
+            m->controller->native.target_ra=ra;m->controller->native.target_dec=dec;
+            m->controller->native.target_ra_set=m->controller->native.target_dec_set=!horizontal;
+            pthread_mutex_unlock(&m->controller->mutex);
+        }
         return 1;
     }
     double t[2];
@@ -407,11 +451,14 @@ static int guide_request(dw_mini_motor *m,const dw_alpaca_request *q,dw_alpaca_r
         fail(r,DW_HARDWARE_UNAVAILABLE,"Guiding requires a valid reference and verified feedback");return 1;
     }
     double lat,lon,utc,alt,az,t[2],seconds=duration/1000;
+    if(m->model.polar && equatorial(m,&m->hold_ra,&m->hold_dec)) {
+        fail(r,DW_VALUE_NOT_SET,"Sync a pointing reference before guiding");return 1;
+    }
     unsigned axis=direction<2?1:0;
     double offset=m->guide_rate[axis]*seconds*(((unsigned)direction%2)?-1:1);
     double ra=fmod(m->hold_ra+(axis?0:offset/15)+24,24),dec=m->hold_dec+(axis?offset:0);
     if(dec < -90 || dec > 90 || sky(m,&lat,&lon,&utc) ||
-       dw_equatorial_to_horizontal(ra*15,dec,lat,lon,utc+seconds,&alt,&az) ||
+       sky_axes(m,ra,dec,lat,lon,utc+seconds,&alt,&az) ||
        dw_mount_model_target(&m->model,alt,az,t)) {
         fail(r,DW_INVALID_OPERATION,"Guide endpoint is outside the configured model or sky reference");return 1;
     }
@@ -468,7 +515,7 @@ static void request_device(void *v,const dw_alpaca_request *q,dw_alpaca_reply *r
             value(r,m->model.enabled && m->positive[0]>=0 && m->positive[1]>=0?"true":"false");return;
         }
         if(!focus && !strncmp(member,"can",3)) {value(r,"false");return;}
-        if(!focus && !strcmp(member,"alignmentmode")) {value(r,"0");return;}
+        if(!focus && !strcmp(member,"alignmentmode")) {value(r,m->model.polar?"1":"0");return;}
         if(!focus && !strcmp(member,"equatorialsystem")) {value(r,"1");return;}
         if(!focus && !strcmp(member,"trackingrates")) {value(r,m->model.enabled?"[0]":"[]");return;}
     }
@@ -511,6 +558,7 @@ static void request_device(void *v,const dw_alpaca_request *q,dw_alpaca_reply *r
         if(a==2) {fail(r,DW_NOT_IMPLEMENTED,"No tertiary axis");return;}
         if(rate==0) {
             if(stop_axis(m,a))fail(r,DW_HARDWARE_UNAVAILABLE,"Mount halt could not be verified");
+            else if(m->model.polar) {if(a==0)polar_anchor(m);}
             else if(m->tracking && equatorial(m,&m->hold_ra,&m->hold_dec))m->tracking=0;
             return;
         }
@@ -579,13 +627,21 @@ int dw_mini_motor_set_directions(dw_mini_motor *m,int yaw,int pitch) {
 }
 int dw_mini_motor_set_travel(dw_mini_motor *m,double yaw,double pitch) {
     if(!m || m->opened) {errno=m?EBUSY:EINVAL;return -1;}
+    int polar=m->model.polar;
     if(dw_mount_model_configure(&m->model,yaw,pitch)) {errno=EINVAL;return -1;}
+    m->model.polar=polar;
     return 0;
 }
 int dw_mini_motor_set_unrestricted(dw_mini_motor *m) {
     if(!m || m->opened) {errno=m?EBUSY:EINVAL;return -1;}
-    memset(&m->model,0,sizeof(m->model));m->model.enabled=1;
+    int polar=m->model.polar;
+    memset(&m->model,0,sizeof(m->model));m->model.enabled=1;m->model.polar=polar;
     m->model.travel[0]=m->model.travel[1]=INFINITY;return 0;
+}
+int dw_mini_motor_set_mode(dw_mini_motor *m,int polar) {
+    if(!m || polar < -1 || polar > 1) {errno=EINVAL;return -1;}
+    if(m->opened) {errno=EBUSY;return -1;}
+    m->model.polar=polar;m->model.referenced=0;m->tracking=0;return 0;
 }
 dw_mini_motor *dw_mini_motor_create_configured(dw_controller *c,int mount,int focus,int yaw,int pitch) {
     if((yaw!=-1 || pitch!=-1) && (yaw<0 || yaw>1 || pitch<0 || pitch>1)) {errno=EINVAL;return NULL;}

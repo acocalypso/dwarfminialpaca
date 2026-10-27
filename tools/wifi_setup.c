@@ -125,15 +125,18 @@ static void mode_reply(int fd) {
     const char *const modes[]={"stock","alpaca","none","unknown"};
     const char *const states[]={"ready","switching","error","starting","stopped"};
     const char *const errors[]={"none","stop_failed","network_failed","start_failed","identity_failed","recovery_failed"};
-    char actual[16],state[16],error[32],json[224];
+    const char *const geometries[]={"altaz","eq-north","eq-south"},*const booleans[]={"true","false"};
+    char actual[16],state[16],error[32],geometry[16],configured[8],json[320];
     mode_value("mode.actual",modes,4,"unknown",actual,sizeof actual);
     mode_value("mode.state",states,5,"stopped",state,sizeof state);
     mode_value("mode.error",errors,6,"none",error,sizeof error);
-    snprintf(json,sizeof json,"{\"available\":%s,\"pending\":%s,\"actual\":\"%s\",\"state\":\"%s\",\"error\":\"%s\"}\n",controller_available()?"true":"false",!access("mode.request",F_OK)?"true":"false",actual,state,error);
+    mode_value("mount.geometry",geometries,3,"altaz",geometry,sizeof geometry);
+    mode_value("mount.available",booleans,2,"false",configured,sizeof configured);
+    snprintf(json,sizeof json,"{\"available\":%s,\"pending\":%s,\"actual\":\"%s\",\"state\":\"%s\",\"error\":\"%s\",\"mount_geometry\":\"%s\",\"mount_configured\":%s}\n",controller_available()?"true":"false",!access("mode.request",F_OK)?"true":"false",actual,state,error,geometry,configured);
     reply(fd,200,"application/json",json);
 }
 static int queue_mode(const char *body,const char *token) {
-    char supplied[65]="",mode[16]="",idle[8]="";unsigned seen=0;
+    char supplied[65]="",mode[16]="",idle[8]="",geometry[16]="";unsigned seen=0;
     while(*body) {
         const char *end=strchr(body,'&');if(!end)end=body+strlen(body);
         const char *eq=memchr(body,'=',(size_t)(end-body));if(!eq)return 400;
@@ -141,16 +144,23 @@ static int queue_mode(const char *body,const char *token) {
         unsigned bit;char *out;size_t cap;
         if(!strcmp(key,"token")) {bit=1;out=supplied;cap=sizeof supplied;}
         else if(!strcmp(key,"mode")) {bit=2;out=mode;cap=sizeof mode;}
-        else if(!strcmp(key,"idle")) {bit=4;out=idle;cap=sizeof idle;}else return 400;
+        else if(!strcmp(key,"idle")) {bit=4;out=idle;cap=sizeof idle;}
+        else if(!strcmp(key,"geometry")) {bit=8;out=geometry;cap=sizeof geometry;}else return 400;
         if((seen&bit) || decode(out,cap,eq+1,(size_t)(end-eq-1)))return 400;
         seen|=bit;body=*end?end+1:end;
     }
     if(strcmp(supplied,token))return 403;
     if(strcmp(mode,"stock") && strcmp(mode,"alpaca"))return 400;
+    if(*geometry && (strcmp(mode,"alpaca") || (strcmp(geometry,"altaz") && strcmp(geometry,"eq-north") && strcmp(geometry,"eq-south"))))return 400;
     if(*idle && strcmp(idle,"true"))return 400;
     if(!controller_available())return 503;
     const char *const modes[]={"stock","alpaca","none","unknown"};char actual[16];
     mode_value("mode.actual",modes,4,"unknown",actual,sizeof actual);
+    if(*geometry) {
+        const char *const booleans[]={"true","false"};char configured[8];
+        mode_value("mount.available",booleans,2,"false",configured,sizeof configured);
+        if(strcmp(actual,"stock") || strcmp(configured,"true"))return 409;
+    }
     if(!strcmp(mode,"alpaca") && strcmp(actual,"alpaca") && strcmp(idle,"true"))return 409;
     const char *const states[]={"ready","switching","error","starting","stopped"};char state[16];
     mode_value("mode.state",states,5,"stopped",state,sizeof state);
@@ -159,7 +169,8 @@ static int queue_mode(const char *body,const char *token) {
     mode_value("scan-status",scan_states,3,"failed",scan_state,sizeof scan_state);
     if(!access("scan.request",F_OK) || !strcmp(scan_state,"scanning"))return 409;
     int fd=open("mode.new",O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);if(fd<0)return 409;
-    size_t size=strlen(mode);ssize_t n=write(fd,mode,size);int failed=n!=(ssize_t)size || fsync(fd);if(close(fd))failed=1;
+    char request[40];snprintf(request,sizeof request,"%s%s%s",mode,*geometry?":":"",geometry);
+    size_t size=strlen(request);ssize_t n=write(fd,request,size);int failed=n!=(ssize_t)size || fsync(fd);if(close(fd))failed=1;
     if(failed || rename("mode.new","mode.request")) {unlink("mode.new");return 503;}
     return 202;
 }

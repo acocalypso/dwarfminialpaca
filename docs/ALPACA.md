@@ -57,20 +57,40 @@ then enable tracking. Do not use a slew command to establish the reference.
 See [NINA's plate-solving documentation](https://nighttime-imaging.eu/docs/master/site/pdf/Manual.pdf)
 for the Sync and Reslew options.
 
-### EQ mode and TPPA implementation gap
+### EQ mode and TPPA
 
-The DWARF Mini supports physical EQ operation by tilting its rotation axis toward
-the celestial pole, as described in [DWARFLAB's EQ setup guide](https://help.dwarflab.com/en/docs/dwarf-mini-equatorial-setup-guide).
-The limitation below belongs to this Alpaca implementation, not the hardware.
+Select the physical setup before enabling Alpaca in the browser: **Alt/Az**,
+**EQ northern celestial pole**, or **EQ southern celestial pole**. Return to
+DWARFLAB mode before changing geometry, then reconnect the Alpaca mount in NINA
+so it reads the new alignment type. This choice changes the native coordinate
+model; it does not tilt or polar-align the hardware. The boot default remains
+stock. The browser selection lasts for this controller session; a controller
+restart restores the bundle's configured default geometry.
 
-Our physical provider currently assumes a level Alt/Az base and reports
-AlignmentMode=AltAz. Its primary MoveAxis axis is physical azimuth, not an
-equatorial right-ascension axis. NINA's Three Point Polar Alignment requires
-an equatorial RA-axis sweep, so automatic TPPA is not supported by this model.
-Tilting the Mini onto a wedge does not change the driver's coordinate model.
-Equatorial operation requires a separate polar-axis model and calibration;
-removing the reference checks does not provide that support.
+For command-line operation use `--mini-mount-mode altaz|eq-north|eq-south` with
+validated directions and an explicit travel configuration. Deployment bundles
+accept the corresponding `--mount-mode` option. The default is `altaz`.
 
+In EQ mode the primary axis follows hour angle and the secondary follows
+declination. AlignmentMode reports Polar (1), not GermanPolar; no meridian flip
+is modeled. The selected hemisphere reverses the sky-to-axis mapping. Wiring
+bits remain the separately validated physical directions. EQ assumes the base's
+primary axis has been physically aimed at the selected celestial pole, as in
+[DWARFLAB's EQ setup guide](https://help.dwarflab.com/en/docs/dwarf-mini-equatorial-setup-guide).
+
+EQ sidereal tracking can start before a pointing sync, site or UTC is set,
+because it is rotation about the polar axis at the sidereal rate. It moves only
+the primary axis. Manual primary-axis motion suspends that tracking, and a zero
+rate resumes it from the new position. Site/UTC and a solved pointing sync remain
+required for coordinate readout, target slews and guiding. The Alt/Az model
+continues to require a reference before tracking.
+
+For NINA TPPA, select EQ with the correct physical setup, connect, send site/UTC,
+and use **Start from current position**. Enable tracking, solve and sync the
+current star field before starting if NINA needs initial mount coordinates.
+Automatic sweeps use primary-axis MoveAxis; its sign is physical and TPPA's
+East Direction setting must match the actual direction. A successful daytime
+motor test does not establish polar alignment or sky pointing accuracy.
 See the [TPPA requirements](https://github.com/isbeorn/nina.plugin.polaralignment/blob/master/PolarAlignment/FAQ.md).
 
 ## Filters and focus

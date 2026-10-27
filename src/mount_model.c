@@ -10,18 +10,21 @@ int dw_mount_model_configure(dw_mount_model *m,double yaw,double pitch) {
 }
 int dw_mount_model_sync(dw_mount_model *m,double alt,double az) {
     if(!m || !m->enabled || !isfinite(alt) || !isfinite(az) || fabs(alt)>90 || az<0 || az>=360)return -1;
-    m->offset[0]=az-m->position[0];m->offset[1]=alt-m->position[1];m->referenced=1;return 0;
+    double sign=m->polar?m->polar:1;
+    m->offset[0]=az-sign*m->position[0];m->offset[1]=alt-sign*m->position[1];m->referenced=1;return 0;
 }
 int dw_mount_model_horizontal(const dw_mount_model *m,double *alt,double *az) {
     if(!m || !m->referenced || !alt || !az)return -1;
-    double a=m->position[1]+m->offset[1];if(fabs(a)>90)return -1;
-    *alt=a;*az=wrap(m->position[0]+m->offset[0]);return 0;
+    double sign=m->polar?m->polar:1;
+    double a=sign*m->position[1]+m->offset[1];if(fabs(a)>90)return -1;
+    *alt=a;*az=wrap(sign*m->position[0]+m->offset[0]);return 0;
 }
 int dw_mount_model_target(const dw_mount_model *m,double alt,double az,double t[2]) {
     double a,z;
     if(!t || !isfinite(alt) || !isfinite(az) || fabs(alt)>90 || az<0 || az>=360 ||
        dw_mount_model_horizontal(m,&a,&z))return -1;
-    double p[2]={m->position[0]+wrap(az-z+180)-180,alt-m->offset[1]};
+    double sign=m->polar?m->polar:1;
+    double p[2]={m->position[0]+(wrap(az-z+180)-180)/sign,(alt-m->offset[1])/sign};
     for(int i=0;i<2;i++)if(fabs(p[i])>m->travel[i])return -1;
     t[0]=p[0];t[1]=p[1];return 0;
 }

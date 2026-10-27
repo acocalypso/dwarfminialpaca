@@ -58,7 +58,7 @@ int main(int argc, char **argv) {
     const char *device_identifier=NULL,*site_settings=NULL;
     const char *time_server=NULL;unsigned time_port=123,time_timeout=1000,time_retry=15000,time_options=0;
     double travel_yaw=0,travel_pitch=0;
-    int unrestricted=0;
+    int unrestricted=0,polar=0,mode_set=0;
     unsigned port=11111,alpaca_port=11111,discovery=32227;
     int port_set=0,mini_filter=0,mini_camera=0,mini_mount=0,mini_focus=0,positive_yaw=-1,positive_pitch=-1;dw_backend backend=DW_BACKEND_UNAVAILABLE;
     for(int i=1;i<argc;++i) {
@@ -68,6 +68,12 @@ int main(int argc, char **argv) {
         else if(!strcmp(argv[i],"--mini-mount")) mini_mount=1;
         else if(!strcmp(argv[i],"--mini-focuser-readonly")) mini_focus=1;
         else if(!strcmp(argv[i],"--mini-mount-unrestricted")) unrestricted=1;
+        else if(!strcmp(argv[i],"--mini-mount-mode") && i+1<argc && !mode_set) {
+            const char *mode=argv[++i];mode_set=1;
+            if(!strcmp(mode,"eq-north"))polar=1;
+            else if(!strcmp(mode,"eq-south"))polar=-1;
+            else if(strcmp(mode,"altaz")) {fputs("Mount mode requires altaz, eq-north or eq-south\n",stderr);return 2;}
+        }
         else if(!strcmp(argv[i],"--mini-mount-travel") && i+1<argc) {
             char extra;const char *v=argv[++i];
             if(sscanf(v,"%lf,%lf%c",&travel_yaw,&travel_pitch,&extra)!=2 ||
@@ -105,7 +111,7 @@ int main(int argc, char **argv) {
             else if(is_alpaca) alpaca_port=(unsigned)v;
             else {port=(unsigned)v;port_set=1;}
         } else {
-            fprintf(stderr,"Usage: %s [--simulate] [--alpaca] [--device-id identifier] [--site-settings /absolute/path] [--time-server NUMERIC_IP [--time-port 123] [--time-timeout-ms 1000] [--time-retry-ms 15000]] [--mini-filter] [--mini-camera] [--mini-mount] [--mini-mount-directions yaw,pitch] [--mini-mount-travel yaw_degrees,pitch_degrees|--mini-mount-unrestricted] [--mini-focuser-readonly] [--bind IPv4] [--port PORT] [--alpaca-port 11111] [--discovery-port 32227|0]\n",argv[0]);
+            fprintf(stderr,"Usage: %s [--simulate] [--alpaca] [--device-id identifier] [--site-settings /absolute/path] [--time-server NUMERIC_IP [--time-port 123] [--time-timeout-ms 1000] [--time-retry-ms 15000]] [--mini-filter] [--mini-camera] [--mini-mount] [--mini-mount-directions yaw,pitch] [--mini-mount-mode altaz|eq-north|eq-south] [--mini-mount-travel yaw_degrees,pitch_degrees|--mini-mount-unrestricted] [--mini-focuser-readonly] [--bind IPv4] [--port PORT] [--alpaca-port 11111] [--discovery-port 32227|0]\n",argv[0]);
             return !strcmp(argv[i],"--help")?0:2;
         }
     }
@@ -122,6 +128,9 @@ int main(int argc, char **argv) {
     if(travel_yaw>0 && (!mini_mount || positive_yaw<0)) {fputs("Mount travel requires a direction-configured physical mount\n",stderr);return 2;}
     if(unrestricted && (!mini_mount || positive_yaw<0 || travel_yaw>0)) {
         fputs("Unrestricted mount requires directions and no travel envelope\n",stderr);return 2;
+    }
+    if(mode_set && (!mini_mount || positive_yaw<0 || (!unrestricted && !travel_yaw))) {
+        fputs("Mount mode requires a physical mount, directions and travel configuration\n",stderr);return 2;
     }
     if(!port_set)port=alpaca_port;
     dw_controller controller;
@@ -158,6 +167,7 @@ int main(int argc, char **argv) {
     }
     if(travel_yaw>0 && dw_mini_motor_set_travel(motors,travel_yaw,travel_pitch)) {perror("Mount travel");return 1;}
     if(unrestricted && dw_mini_motor_set_unrestricted(motors)) {perror("Unrestricted mount");return 1;}
+    if(mode_set && dw_mini_motor_set_mode(motors,polar)) {perror("Mount geometry");return 1;}
     fputs("DWARF Mini native Alpaca service\n",stderr);
     (void)dw_alpaca_serve(bind_address,port,discovery,&controller);
     perror("Alpaca service failed");return 1;

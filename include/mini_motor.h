@@ -28,6 +28,9 @@ int dw_mini_motor_set_directions(dw_mini_motor *,int positive_yaw,int positive_p
  * origin. Requires separate SyncToAltAz/Coordinates before sky movement. */
 int dw_mini_motor_set_travel(dw_mini_motor *,double yaw,double pitch);
 int dw_mini_motor_set_unrestricted(dw_mini_motor *);
+/* Set physical geometry before connecting: 0=AltAz, +1=north EQ, -1=south EQ.
+ * EQ requires the primary axis physically aimed at the selected celestial pole. */
+int dw_mini_motor_set_mode(dw_mini_motor *,int polar);
 /* Serialized maintenance tick. Production runs it every50ms; injected ops use
  * explicit ticks for deterministic tests. Finite segments are renewed only
  * after actual halt. A3s owner-contact timeout stops logical manual motion. */

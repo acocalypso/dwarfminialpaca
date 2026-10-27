@@ -9,6 +9,8 @@ stock='/userdata/bin/bilbo'
 stock_md5='558770715b26a9112d73d8eff2154242'
 candidate='@CANDIDATE@'
 candidate_md5='@CANDIDATE_MD5@'
+mount_mode='@MOUNT_MODE@'
+mount_mode_available='@MOUNT_MODE_AVAILABLE@'
 profile='/etc/profile.d/RkEnv.sh'
 web_port=11112
 proc='/proc'
@@ -110,6 +112,7 @@ start_app() {
         set -- --alpaca --site-settings "$persistent/site.settings" --mini-filter --mini-camera --mini-mount --mini-focuser-readonly --bind 0.0.0.0
         @DIRECTION_ARGUMENTS@
         @TRAVEL_ARGUMENTS@
+        @MOUNT_MODE_ARGUMENTS@
         @TIME_ARGUMENTS@
         busybox setsid "$candidate" "$@" </dev/null >>"$persistent/mode-alpaca.log" 2>&1 &
         app_pid=$!;app_exe=$candidate;actual=alpaca
@@ -233,6 +236,7 @@ trap 'finish' 0
 trap 'exit 0' HUP INT TERM
 printf '%s %s\n' "$$" "$controller_born" >"$control/controller.pid"
 rm -f "$control/mode.request" "$control/mode.new" "$control/controller.stopped"
+publish mount.geometry "$mount_mode";publish mount.available "$mount_mode_available"
 publish mode.actual "$actual";publish mode.error none;publish mode.state starting
 if [ "$actual" = stock ];then
     printf '%s %s %s %s\n' "$app_pid" "$app_born" "$app_exe" "$actual" >"$control/application.pid"
@@ -266,7 +270,15 @@ while :;do
     fi
     if [ -f "$control/mode.request" ];then
         requested=$(cat "$control/mode.request");rm -f "$control/mode.request"
-        case "$requested" in stock|alpaca) transition "$requested";; *) failure identity_failed;;esac
+        case "$requested" in
+            stock|alpaca) transition "$requested";;
+            alpaca:altaz|alpaca:eq-north|alpaca:eq-south)
+                if [ "$actual" = stock ] && [ "$mount_mode_available" = true ];then
+                    mount_mode=${requested#alpaca:};publish mount.geometry "$mount_mode"
+                    transition alpaca
+                else failure identity_failed;fi;;
+            *) failure identity_failed;;
+        esac
     fi
     if [ "$actual" = stock ];then
         status=$(timeout -t 3 wpa_cli -i wlan0 status 2>/dev/null) || status=''

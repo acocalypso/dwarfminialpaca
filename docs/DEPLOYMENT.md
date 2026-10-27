@@ -61,7 +61,10 @@ python3 tools/mini_mode.py stage --bundle .local/bundle-COMMIT --execute
 The mode-directory COMMIT must be 7–40 lowercase hexadecimal characters. Supply
 independently established `--directions`, `--travel` and optional numeric
 `--time-server` settings when rendering. Omitted direction/travel settings leave
-the corresponding mount operations gated. Focus remains read-only.
+the corresponding mount operations gated. Add `--mount-mode eq-north` or
+`--mount-mode eq-south` to choose an EQ default for the bundle; `altaz` is the
+default. With directions and travel configured, the browser also offers the
+geometry choice before entering Alpaca. Focus remains read-only.
 
 Rendering preserves every startup byte except the official application launch
 line. It includes the original startup, pinned hashes, stock-default controller,
