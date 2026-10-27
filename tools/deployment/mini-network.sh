@@ -182,13 +182,27 @@ start_ap() {
     record hostapd "$ap"
     rm -f "$state/server.pid"
     udhcpd "$state/udhcpd.conf" >"$state/server.log" 2>&1 &
+    launcher=$!
     n=0
-    while [ ! -s "$state/server.pid" ] && [ "$n" -lt 30 ]; do n=$((n+1)); sleep 0.1; done
-    [ -s "$state/server.pid" ] || return 1
-    read -r server <"$state/server.pid"
-    case "$server" in ''|*[!0-9]*) return 1;; esac
-    [ "$(busybox readlink "$proc/$server/exe")" = "$(busybox readlink -f "$(command -v udhcpd)")" ] || return 1
-    record dhcp "$server"
+    # The vendor udhcpd writes its PID both before and after daemon(). The
+    # first PID is the short-lived launcher, not the DHCP server we must join.
+    # Require the launcher to exit and the child to publish its own identity.
+    while [ "$n" -lt 30 ];do
+        n=$((n+1))
+        server=''
+        [ ! -s "$state/server.pid" ] || read -r server <"$state/server.pid"
+        case "$server" in ''|*[!0-9]*) sleep 0.1;continue;;esac
+        if [ "$server" != "$launcher" ] &&
+           { [ ! -r "$proc/$launcher/stat" ] || [ "$(busybox awk '{print $3}' "$proc/$launcher/stat")" = Z ]; } &&
+           [ "$(busybox readlink "$proc/$server/exe" 2>/dev/null)" = "$(busybox readlink -f "$(command -v udhcpd)")" ];then
+            wait "$launcher" || return 1
+            record dhcp "$server"
+            return 0
+        fi
+        sleep 0.1
+    done
+    network_error dhcp_identity_timeout
+    return 1
 }
 # A process restart abandons an uncommitted trial; saved station settings are intact.
 if [ -f "$requests/trial.conf" ]; then
