@@ -76,6 +76,16 @@ when the stopped position remains valid. Guiding requires a pointing reference
 and site/UTC, even when EQ mechanical tracking started without a reference.
 See the [ASCOM pulse-guide contract](https://ascom-standards.org/newdocs/pulseguide-faq.html).
 
+In NINA, connect the Mini mount and camera, then select **Mount Dither** under
+Equipment > Guider and connect it. Set the telescope focal length to 150 mm
+for the telephoto camera (6.7 mm for the wide camera); an unset focal length
+leaves the dither pixel scale undefined. After setting site/UTC and syncing a
+solved pointing position, enable tracking. Leave **Dither in RA only** off for
+two-axis dithering and enable Dither on the sequence exposure row or add a
+Dither instruction in the advanced sequencer. The minimum settle time is a
+fixed wait; Direct Guider does not measure guide-star settling or provide
+closed-loop guiding.
+
 `--mini-mount-travel yaw,pitch` sets a session envelope.
 `--mini-mount-unrestricted` explicitly omits that envelope and requires validated
 directions. Neither option supplies absolute encoder calibration.
