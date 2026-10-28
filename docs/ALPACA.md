@@ -60,6 +60,11 @@ not a guarantee of continuous guide-stream frame rate or on-sky guiding quality.
 ## Mount and time
 
 Manual control requires validated yaw/pitch bits in `--mini-mount-directions`.
+`RightAscensionRate` and `DeclinationRate` reads return zero: custom tracking
+offsets are not supported, so both corresponding `CanSet` properties remain
+false and writes return NotImplemented. Manual direction controls use `MoveAxis`
+and `AxisRates`, independently of these tracking offsets. Manual start/stop
+requests log their axis, rate, client and result for troubleshooting.
 Manual AxisRates exposes 0.000140625?18 degrees/second. Larger coordinate
 slews request 18 degrees/second, using coarser microsteps to stay within the MCU
 pulse-frequency range; a final fine-step correction preserves pointing

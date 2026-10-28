@@ -706,6 +706,11 @@ static void request_device_inner(void *v,const dw_alpaca_request *q,dw_alpaca_re
         if(!focus && !strcmp(member,"trackingrates")) {value(r,m->model.enabled?"[0]":"[]");return;}
     }
     if(!m->connected[focus]) {fail(r,DW_NOT_CONNECTED,"Motor device is not connected");return;}
+    /* Tracking offsets are read-required even when their setters are absent.
+     * They are not the physical axis velocities used by MoveAxis. */
+    if(!focus && !q->put && (!strcmp(member,"rightascensionrate") || !strcmp(member,"declinationrate"))) {
+        value(r,"0");return;
+    }
     if(!focus && guide_request(m,q,r))return;
     if(!focus && point_request(m,q,r))return;
     if(focus && m->focus_motion && !q->put && !strcmp(member,"ismoving")) {
@@ -826,6 +831,13 @@ static void request_device_inner(void *v,const dw_alpaca_request *q,dw_alpaca_re
 static void request_device(void *v,const dw_alpaca_request *q,dw_alpaca_reply *r) {
     dw_mini_motor *m=v;int was_tracking=m->tracking;
     request_device_inner(v,q,r);
+    if(q->device==DW_TELESCOPE && q->put && !strcmp(q->member,"moveaxis")) {
+        fprintf(stderr,"Mini manual axis=%s rate=%s client=%s transaction=%s connected=%d error=%d message=%s\n",
+            param(q,"Axis")?param(q,"Axis"):"missing",param(q,"Rate")?param(q,"Rate"):"missing",
+            param(q,"ClientID")?param(q,"ClientID"):"0",
+            param(q,"ClientTransactionID")?param(q,"ClientTransactionID"):"0",
+            m->connected[0],r->error,r->message);
+    }
     if(was_tracking!=m->tracking || (q->device==DW_TELESCOPE && q->put &&
        (!strcmp(q->member,"tracking") || !strcmp(q->member,"abortslew")))) {
         fprintf(stderr,"Mini mount request=%s put=%d client=%s transaction=%s error=%d\n",
