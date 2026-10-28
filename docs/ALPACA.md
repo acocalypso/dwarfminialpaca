@@ -47,6 +47,12 @@ Abort, disconnect and mode shutdown
 join the worker, restore owned settings and release the connection handle. An
 exposure after abort can reopen it without reconnecting the Alpaca device.
 
+On the tested Mini, connected wide exposures of 1-100 ms became ready in about
+1.0-1.2 seconds, a 1-second exposure in about 2.5 seconds and a 30-second exposure
+in about 32 seconds. Connection/reopen adds pipeline startup time; image download
+and client processing add their own latency. These are measured capture timings,
+not a guarantee of continuous guide-stream frame rate or on-sky guiding quality.
+
 ## Mount and time
 
 Manual control requires validated yaw/pitch bits in `--mini-mount-directions`.
