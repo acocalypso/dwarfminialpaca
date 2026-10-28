@@ -73,6 +73,14 @@ static int linux_run(void *v,const motor_protocol_run_fields *f) {return motor_s
 static int linux_stop(void *v,unsigned motor) {return motor_session_stop(v,(uint8_t)motor,0,0,250);}
 static double now(void) {struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return t.tv_sec+t.tv_nsec/1e9;}
 static double moment(dw_mini_motor *m) {return m->ops.seconds?m->ops.seconds(m->ops.context):now();}
+static void tracking_log(dw_mini_motor *m,const char *context) {
+    fprintf(stderr,"Mini tracking=%d context=%s time=%.3f reference=%d faults=%d,%d goto=%d/%d guide=%d owned=%d,%d pending=%d,%d completed=%d,%d counts=%u/%u,%u/%u\n",
+        m->tracking,context,moment(m),m->model.referenced,m->fault[0],m->fault[1],
+        m->goto_active,m->goto_failed,m->guiding,m->owned[0],m->owned[1],
+        m->pending[0],m->pending[1],m->completed[0],m->completed[1],
+        (unsigned)m->executed[0],(unsigned)m->segment[0].count,
+        (unsigned)m->executed[1],(unsigned)m->segment[1].count);
+}
 void dw_mini_motor_feedback(dw_mini_motor *m,const motor_protocol_event *e) {
     if(!m || !e)return;
     if(e->tag=='D' && e->has_motor && e->motor_id>=1 && e->motor_id<=2 && m->model.enabled) {
@@ -200,7 +208,9 @@ static int stop_axis(dw_mini_motor *m,unsigned axis) {
                     if(received<0 && errno!=ETIMEDOUT)break;
                 }
             }
-            if(m->pending[axis] && !m->completed[axis]) {m->model.referenced=0;m->tracking=0;}
+            if(m->pending[axis] && !m->completed[axis]) {
+                m->model.referenced=0;m->tracking=0;tracking_log(m,"stop missing completion");
+            }
             m->pending[axis]=0;m->owned[axis]=0;m->fault[axis]=0;return 0;
         }
         struct timespec delay={0,10000000};nanosleep(&delay,NULL);
@@ -245,7 +255,7 @@ static int run_segment(dw_mini_motor *m,unsigned a,double delta,double rate,int 
 int dw_mini_motor_service(dw_mini_motor *m) {
     if(!m) {errno=EINVAL;return -1;}
     if(pthread_mutex_trylock(&m->controller->aux_mutex))return 0;
-    int status=0,was_goto=m->goto_active,was_guiding=m->guiding;
+    int status=0,was_goto=m->goto_active,was_guiding=m->guiding,was_tracking=m->tracking;
     if(m->opened && m->initialized) {
         int received=motor_session_receive(&m->session,1);
         if(received<0 && errno!=ETIMEDOUT) {m->fault[0]=m->fault[1]=1;m->focus_fault=1;}
@@ -343,6 +353,7 @@ int dw_mini_motor_service(dw_mini_motor *m) {
             if(fabs(delta)>quantum && run_segment(m,a,delta,fabs(delta)/.1,TRACK))status=-1;
         }
     }
+    if(was_tracking!=m->tracking)tracking_log(m,"service");
     pthread_mutex_unlock(&m->controller->aux_mutex);return status;
 }
 static void *watch(void *v) {
@@ -372,6 +383,7 @@ static int disconnect_device(void *v,int device) {
     if(index && m->opened && stop_focus(m))return -1;
     if(!index && m->opened) {
         m->tracking=0;m->goto_active=0;m->guiding=0;
+        tracking_log(m,"disconnect");
         int a=0,b=0;
         if(m->owned[0])a=stop_axis(m,0);
         if(m->owned[1])b=stop_axis(m,1);
@@ -585,7 +597,7 @@ static int guide_request(dw_mini_motor *m,const dw_alpaca_request *q,dw_alpaca_r
     }
     m->hold_ra=ra;m->hold_dec=dec;return 1;
 }
-static void request_device(void *v,const dw_alpaca_request *q,dw_alpaca_reply *r) {
+static void request_device_inner(void *v,const dw_alpaca_request *q,dw_alpaca_reply *r) {
     dw_mini_motor *m=v;const char *member=q->member;int focus=q->device==DW_FOCUSER;
     const char *client_text=param(q,"ClientID");
     uint32_t client=client_text?(uint32_t)strtoul(client_text,NULL,10):0;
@@ -675,9 +687,18 @@ static void request_device(void *v,const dw_alpaca_request *q,dw_alpaca_reply *r
     }
     if(!q->put && (!strcmp(member,"tracking") || !strcmp(member,"ispulseguiding"))) {value(r,"false");return;}
     if(q->put && !strcmp(member,"abortslew")) {
-        m->goto_active=0;m->tracking=0;m->guiding=0;
-        int a=stop_axis(m,0),b=stop_axis(m,1);if(a || b) {m->goto_failed=1;fail(r,DW_HARDWARE_UNAVAILABLE,"Mount halt could not be verified");}
-        else m->goto_failed=0;
+        /* An idle abort must not interrupt sidereal tracking. During motion,
+         * retain tracking only if stop feedback preserves a valid position. */
+        if(!m->goto_active && !m->guiding && !m->requested[0] && !m->requested[1] &&
+           !m->goto_failed && !m->fault[0] && !m->fault[1] &&
+           (!m->owned[0] || m->kind[0]==TRACK) && (!m->owned[1] || m->kind[1]==TRACK))return;
+        m->goto_active=0;m->guiding=0;
+        int a=stop_axis(m,0),b=stop_axis(m,1);
+        if(a || b) {m->goto_failed=1;m->tracking=0;fail(r,DW_HARDWARE_UNAVAILABLE,"Mount halt could not be verified");}
+        else {
+            m->goto_failed=0;polar_anchor(m);
+            if(m->tracking && !m->model.polar && equatorial(m,&m->hold_ra,&m->hold_dec))m->tracking=0;
+        }
         return;
     }
     if(q->put && !strcmp(member,"moveaxis")) {
@@ -721,6 +742,17 @@ static void request_device(void *v,const dw_alpaca_request *q,dw_alpaca_reply *r
         return;
     }
     fail(r,DW_NOT_IMPLEMENTED,"Physical GOTO, tracking and alignment are not implemented");
+}
+static void request_device(void *v,const dw_alpaca_request *q,dw_alpaca_reply *r) {
+    dw_mini_motor *m=v;int was_tracking=m->tracking;
+    request_device_inner(v,q,r);
+    if(was_tracking!=m->tracking || (q->device==DW_TELESCOPE && q->put &&
+       (!strcmp(q->member,"tracking") || !strcmp(q->member,"abortslew")))) {
+        fprintf(stderr,"Mini mount request=%s put=%d client=%s transaction=%s error=%d\n",
+            q->member,q->put,param(q,"ClientID")?param(q,"ClientID"):"0",
+            param(q,"ClientTransactionID")?param(q,"ClientTransactionID"):"0",r->error);
+        tracking_log(m,q->member);
+    }
 }
 dw_mini_motor *dw_mini_motor_create_with_ops(dw_controller *c,int mount,int focus,const dw_mini_motor_ops *ops) {
     if(!c || (!mount && !focus) || (ops && (!ops->open || !ops->close || !ops->query || !ops->run || !ops->stop))) {errno=EINVAL;return NULL;}

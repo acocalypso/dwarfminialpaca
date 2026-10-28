@@ -33,6 +33,12 @@ reference is invented on connect; disconnect, restart or uncertain feedback
 invalidates it. Equatorial slews require tracking enabled. Unsupported home/park
 operations return an explicit error.
 
+`AbortSlew` leaves idle tracking unchanged. Cancelling an active slew restores
+tracking at the stopped position when MCU completion feedback remains valid.
+A failed halt or uncertain position disables tracking and requires recovery;
+use `Tracking=false` when you intend to stop sidereal tracking. Runtime logs
+record tracking changes and tracking/abort requests for troubleshooting.
+
 `--mini-mount-travel yaw,pitch` sets a session envelope.
 `--mini-mount-unrestricted` explicitly omits that envelope and requires validated
 directions. Neither option supplies absolute encoder calibration.
@@ -48,15 +54,21 @@ After entering Alpaca mode or reconnecting after the reference was lost:
 
 1. Connect the camera and mount. Send the observing site's latitude, longitude
    and current UTC from the client to the mount.
-2. Point at a star field using manual axis control. Leave tracking off.
+2. Point at a star field using manual axis control. In physically polar-aligned
+   EQ mode, stop manual movement and enable tracking before solving. EQ tracking
+   can start without a pointing reference.
 3. In NINA's Plate Solving panel, solve the current field with **Sync** enabled
    and **Reslew to Target** disabled. Use a blind solve if the initial pointing
    is unknown. Ensure mount-coordinate syncing is enabled in NINA.
-4. Once the sync succeeds, enable tracking. Equatorial target slews can now run.
+4. Once the sync succeeds, keep tracking enabled. Equatorial target slews can
+   now run.
 
-The first SyncToCoordinates establishes the reference while tracking is off;
-it does not move the mount. An unsolved target coordinate is not a valid initial
-reference. Site/time alone cannot establish where the camera is pointing.
+The first SyncToCoordinates establishes the reference; it does not move the
+mount. NINA requires Tracking=true before it will send this command. In Alt/Az
+mode, use a client that can sync a plate-solved reference with tracking off,
+then enable tracking before returning to NINA. An unsolved target coordinate
+is not a valid initial reference. Site/time alone cannot establish where the
+camera is pointing.
 If NINA cannot start its solve while mount coordinates are unset, solve a current
 camera image independently and send its solved RA/Dec with SyncToCoordinates,
 then enable tracking. Do not use a slew command to establish the reference.
