@@ -137,9 +137,16 @@ static void begin_slew(dw_native *s,double ra,double dec,double now) {
     s->slew_from_ra=s->ra;s->slew_from_dec=s->dec;s->slew_ra=ra;s->slew_dec=dec;
     s->slew_start=now;s->slew_end=now+.3;s->slewing=1;s->axis_rate[0]=s->axis_rate[1]=0;
 }
+static const char *short_identifier(const dw_native *s) {
+    size_t length=strlen(s->device_identifier);
+    return s->device_identifier+(length>5?length-5:0);
+}
+static const char *device_label(unsigned device,unsigned number) {
+    static const char *labels[]={"camera","mount","focuser","filterwheel"};
+    return device==DW_CAMERA && number==1?"wide_camera":labels[device];
+}
 static int common(dw_native *s,const dw_alpaca_request *q,dw_alpaca_reply *r) {
     const char *m=q->member;
-    static const char *names[]={"Camera","Mount","Focuser","FilterWheel"};
     if(!strcmp(m,"connected")) {
         if(!q->put) value(r,"%s",s->connected[q->device]?"true":"false");
         else {
@@ -151,10 +158,10 @@ static int common(dw_native *s,const dw_alpaca_request *q,dw_alpaca_reply *r) {
         return 1;
     }
     if(q->put) return 0;
-    if(!strcmp(m,"name")) value(r,"\"Dwarf_Mini_%s %s\"",s->device_identifier,
-        q->device==DW_CAMERA && s->camera_number==1?"Wide Camera":names[q->device]);
+    if(!strcmp(m,"name")) value(r,"\"Dwarf_mini_%s_%s\"",
+        device_label((unsigned)q->device,s->camera_number),short_identifier(s));
     else if(!strcmp(m,"description")) value(r,"\"Independent native controller; simulated devices\"");
-    else if(!strcmp(m,"driverinfo")) value(r,"\"C native runtime, no bilbo workflow dependency; backend %s\"",s->backend==DW_BACKEND_SIMULATED?"simulated":"unavailable");
+    else if(!strcmp(m,"driverinfo")) value(r,"\"Author: " DW_AUTHOR "; C native runtime, no bilbo workflow dependency; backend %s\"",s->backend==DW_BACKEND_SIMULATED?"simulated":"unavailable");
     else if(!strcmp(m,"driverversion")) value(r,"\"%s\"",DW_VERSION);
     else if(!strcmp(m,"interfaceversion")) value(r,"%d",q->device==DW_FILTERWHEEL?2:3);
     else if(!strcmp(m,"supportedactions")) value(r,"[]");
@@ -438,23 +445,22 @@ void dw_alpaca_dispatch(dw_native *s,const dw_alpaca_request *q,dw_alpaca_reply 
     if(q->device<0) {
         if(q->put) {fail(r,DW_NOT_IMPLEMENTED,"Management endpoint is read-only");return;}
         if(!strcmp(q->member,"apiversions")) value(r,"[1]");
-        else if(!strcmp(q->member,"description")) value(r,"{\"ServerName\":\"Dwarf_Mini_%s\",\"Manufacturer\":\"Independent open firmware project\",\"ManufacturerVersion\":\"%s\",\"Location\":\"Device runtime\"}",s->device_identifier,DW_VERSION);
+        else if(!strcmp(q->member,"description")) value(r,"{\"ServerName\":\"Dwarf_mini_%s\",\"Manufacturer\":\"Independent open firmware project\",\"ManufacturerVersion\":\"%s\",\"Location\":\"Device runtime\"}",short_identifier(s),DW_VERSION);
         else if(!strcmp(q->member,"configureddevices")) {
-            static const char *labels[]={"Camera","Mount","Focuser","FilterWheel"};
             static const char *types[]={"Camera","Telescope","Focuser","FilterWheel"};
             static const char *keys[]={"camera","telescope","focuser","filterwheel"};
             size_t used=0;r->value[used++]='[';
             for(unsigned i=0;i<DW_DEVICE_COUNT;++i) {
                 int n=snprintf(r->value+used,sizeof(r->value)-used,
-                    "%s{\"DeviceName\":\"Dwarf_Mini_%s %s\",\"DeviceType\":\"%s\",\"DeviceNumber\":0,\"UniqueID\":\"dwarfmini-%s-%s-0\"}",
-                    i?",":"",s->device_identifier,labels[i],types[i],s->device_identifier,keys[i]);
+                    "%s{\"DeviceName\":\"Dwarf_mini_%s_%s\",\"DeviceType\":\"%s\",\"DeviceNumber\":0,\"UniqueID\":\"dwarfmini-%s-%s-0\"}",
+                    i?",":"",device_label(i,0),short_identifier(s),types[i],s->device_identifier,keys[i]);
                 if(n<0 || (size_t)n>=sizeof(r->value)-used-1) {fail(r,DW_INVALID_OPERATION,"Device identity serialization failed");return;}
                 used+=(size_t)n;
             }
             if(s->wide_camera_available) {
                 int n=snprintf(r->value+used,sizeof(r->value)-used,
-                    ",{\"DeviceName\":\"Dwarf_Mini_%s Wide Camera\",\"DeviceType\":\"Camera\",\"DeviceNumber\":1,\"UniqueID\":\"dwarfmini-%s-camera-1\"}",
-                    s->device_identifier,s->device_identifier);
+                    ",{\"DeviceName\":\"Dwarf_mini_wide_camera_%s\",\"DeviceType\":\"Camera\",\"DeviceNumber\":1,\"UniqueID\":\"dwarfmini-%s-camera-1\"}",
+                    short_identifier(s),s->device_identifier);
                 if(n<0 || (size_t)n>=sizeof(r->value)-used-1) {fail(r,DW_INVALID_OPERATION,"Device identity serialization failed");return;}
                 used+=(size_t)n;
             }

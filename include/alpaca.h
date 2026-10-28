@@ -4,6 +4,8 @@
 #include "dwarf.h"
 #include "image_frame.h"
 
+#define DW_AUTHOR "Christian W\xc3\xb6hrle"
+
 /* Native controller: no vendor transport, process, or workflow dependency.
  * Bounds below describe simulation only, never physical motor limits. */
 enum { DW_CAMERA, DW_TELESCOPE, DW_FOCUSER, DW_FILTERWHEEL, DW_DEVICE_COUNT };

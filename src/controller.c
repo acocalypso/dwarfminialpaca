@@ -402,7 +402,7 @@ void dw_controller_alpaca(dw_controller *c,const dw_alpaca_request *q,dw_alpaca_
         if(!strcmp(q->member,"position") && filter.start_move && c->filter_cleanup_failed)
             provider_error(r,DW_HARDWARE_UNAVAILABLE,"Filter command failed; disconnect for cleanup retry");
         else if(!strcmp(q->member,"description")) strcpy(r->value,"\"Registered filter provider; commanded position only\"");
-        else if(!strcmp(q->member,"driverinfo")) strcpy(r->value,"\"C native runtime; registered filter provider\"");
+        else if(!strcmp(q->member,"driverinfo")) strcpy(r->value,"\"Author: " DW_AUTHOR "; C native runtime; registered filter provider\"");
     }
     if(provider.start && camera_put && !r->error) {
         if(connection && enabled && !was_connected) {
@@ -416,7 +416,7 @@ void dw_controller_alpaca(dw_controller *c,const dw_alpaca_request *q,dw_alpaca_
     if(provider.start && !q->put && q->device==DW_CAMERA && !r->error) {
         if(!strcmp(q->member,"canabortexposure")) strcpy(r->value,"true");
         else if(!strcmp(q->member,"description")) strcpy(r->value,"\"Independent native controller; registered RAW camera provider\"");
-        else if(!strcmp(q->member,"driverinfo")) strcpy(r->value,"\"C native runtime; registered RAW camera provider\"");
+        else if(!strcmp(q->member,"driverinfo")) strcpy(r->value,"\"Author: " DW_AUTHOR "; C native runtime; registered RAW camera provider\"");
     }
     if(!r->error && q->put && q->device==DW_CAMERA && !strcmp(q->member,"startexposure"))
         c->configured_exposure_seconds=c->native.exposure_duration;

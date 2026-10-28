@@ -2,8 +2,12 @@
 
 HTTP defaults to 11111 and discovery to UDP 32227. The tele camera, Telescope,
 FilterWheel and Focuser use device number 0; the wide camera uses camera number
-1. Names use `Dwarf_Mini_<identifier>`, derived
-from the device serial or supplied through `--device-id`.
+1. Names use `Dwarf_mini_<device>_<last-five-ID-characters>`, derived from the
+device serial or supplied through `--device-id`. Shorter identifiers are kept
+in full. Device labels are `camera`, `wide_camera`, `mount`, `focuser` and
+`filterwheel`. The stable UniqueIDs retain the full identifier, preserving saved
+connections. DriverInfo credits **Author: Christian Wöhrle**, visible in NINA's
+equipment Driver info after connection.
 
 Physical providers are opt-in: `--mini-camera`, `--mini-wide-camera`, `--mini-mount`, `--mini-filter`
 and `--mini-focuser` (healthy unit) or `--mini-focuser-readonly` (damaged unit).
@@ -21,7 +25,7 @@ retained frame snapshot. CCDTemperature reports CPU temperature; no cooling
 control is advertised.
 
 The OS02K10 wide camera is a separate device named
-`Dwarf_Mini_<identifier> Wide Camera`, at `/api/v1/camera/1/`. Its profile is
+`Dwarf_mini_wide_camera_<last-five-ID-characters>`, at `/api/v1/camera/1/`. Its profile is
 1920x1080 color, 2.9 micrometre pixels, undebayered 12-bit BGGR in 16-bit
 containers. It reports SensorType=RGGB with BayerOffsetX=BayerOffsetY=1 so
 clients reconstruct the BGGR layout. Gain is exposed in sensor register units
@@ -34,8 +38,8 @@ Both cameras have independent connection, exposure, gain, ROI and retained-image
 state. ImageBytes and JSON are available for each. Disconnecting or aborting one
 camera does not clear the other's image. Both report CPU temperature. The add-on
 bundle enables both cameras; rediscover Alpaca devices in NINA to select camera
-number 1. The tele camera's existing name, device number and UniqueID stay the
-same, so saved imaging profiles continue to identify it.
+number 1. The tele camera's device number and UniqueID stay the same, so saved
+imaging profiles continue to identify it after the display-name change.
 
 The wide camera retains an idle video handle while connected, avoiding repeated
 pipeline power-up during format checks and between exposures. Every exposure

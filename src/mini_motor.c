@@ -684,7 +684,7 @@ static void request_device_inner(void *v,const dw_alpaca_request *q,dw_alpaca_re
     if(!focus)for(unsigned a=0;a<2;++a)if(m->owned[a] && m->client[a]==client)m->last_contact[a]=moment(m);
     if(!q->put) {
         if(!strcmp(member,"description")) {value(r,focus?(m->focus_motion?"\"Mini physical absolute focuser; MCU position feedback; no automatic homing\"":"\"Mini physical focuser; movement disabled; read-only\""):"\"Mini physical AltAz axes; explicit reference; finite slew, tracking and guiding\"");return;}
-        if(!strcmp(member,"driverinfo")) {value(r,"\"Original native MCU provider; shared serialized UART\"");return;}
+        if(!strcmp(member,"driverinfo")) {value(r,"\"Author: " DW_AUTHOR "; Original native MCU provider; shared serialized UART\"");return;}
         if(focus && !strcmp(member,"absolute")) {value(r,m->focus_motion?"true":"false");return;}
         if(focus && (!strcmp(member,"maxstep") || !strcmp(member,"maxincrement"))) {value(r,m->focus_motion?"702":"0");return;}
         if(focus && !strcmp(member,"tempcompavailable")) {value(r,"false");return;}
