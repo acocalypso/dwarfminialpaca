@@ -62,6 +62,20 @@ A failed halt or uncertain position disables tracking and requires recovery;
 use `Tracking=false` when you intend to stop sidereal tracking. Runtime logs
 record tracking changes and tracking/abort requests for troubleshooting.
 
+PulseGuide accepts overlapping RA and Dec pulses, including NINA Direct Guider
+dithers. Each sky axis keeps its own duration and guide rate; finishing the
+shorter pulse does not stop or restart the longer one. The combined sky motion
+and sidereal tracking are projected onto the physical axes in both EQ and
+Alt/Az modes. IsPulseGuiding stays true until every active pulse has expired
+and its finite motor stages have completed with verified feedback.
+
+One pulse per sky axis can be active at a time. A new pulse on that same axis
+returns an explicit busy error; a zero-duration pulse does nothing. AbortSlew,
+Tracking=false and disconnect cancel both pulses. AbortSlew preserves tracking
+when the stopped position remains valid. Guiding requires a pointing reference
+and site/UTC, even when EQ mechanical tracking started without a reference.
+See the [ASCOM pulse-guide contract](https://ascom-standards.org/newdocs/pulseguide-faq.html).
+
 `--mini-mount-travel yaw,pitch` sets a session envelope.
 `--mini-mount-unrestricted` explicitly omits that envelope and requires validated
 directions. Neither option supplies absolute encoder calibration.

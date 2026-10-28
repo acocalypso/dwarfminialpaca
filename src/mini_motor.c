@@ -9,6 +9,9 @@
 #include <time.h>
 #include <stdatomic.h>
 
+typedef struct {
+    double ra,dec,stamp,until[2],velocity[2]; /* Sky axes: RA degrees/s, Dec degrees/s. */
+} guide_motion;
 struct dw_mini_motor {
     dw_controller *controller;
     motor_session session;
@@ -30,6 +33,7 @@ struct dw_mini_motor {
     double goto_deadline,goto_target[2],hold_ra,hold_dec;
     double polar_epoch,polar_origin;
     int guiding;double guide_end,guide_deadline,guide_rate[2];
+    guide_motion guide;
     int focus_motion,focus_owned,focus_fault,focus_limit,focus_position,focus_target,focus_direction;
     double focus_sent,focus_deadline,focus_poll;
 };
@@ -252,6 +256,59 @@ static int run_segment(dw_mini_motor *m,unsigned a,double delta,double rate,int 
     if(m->ops.run(m->ops.context,&f)) {m->fault[a]=1;m->model.referenced=0;m->tracking=0;return -1;}
     return 0;
 }
+static int guide_advance(guide_motion *g,double at) {
+    if(!isfinite(at) || at<g->stamp)return -1;
+    for(unsigned a=0;a<2;++a) {
+        double elapsed=fmax(0,fmin(at,g->until[a])-g->stamp);
+        double offset=g->velocity[a]*elapsed;
+        if(a)g->dec+=offset;
+        else g->ra=fmod(g->ra+offset/15+24,24);
+        if(at>=g->until[a])g->velocity[a]=0;
+    }
+    g->stamp=at;return fabs(g->dec)<=90?0:-1;
+}
+static int guide_project(dw_mini_motor *m,const guide_motion *g,double at,double target[2]) {
+    guide_motion end=*g;double lat,lon,utc,alt,az;
+    return guide_advance(&end,at) || sky(m,&lat,&lon,&utc) ||
+        sky_axes(m,end.ra,end.dec,lat,lon,utc+at-moment(m),&alt,&az) ||
+        dw_mount_model_target(&m->model,alt,az,target)?-1:0;
+}
+/* Split the combined sky trajectory at the first independent pulse deadline.
+ * Reproject both mechanical axes in Alt/Az; neither sky direction is assumed
+ * to correspond to an individual physical motor. */
+static int guide_plan(dw_mini_motor *m,const guide_motion *g,double target[2],double *end) {
+    double first=INFINITY,last=0,at=moment(m);
+    for(unsigned a=0;a<2;++a)if(g->velocity[a] && g->until[a]>at) {
+        first=fmin(first,g->until[a]);last=fmax(last,g->until[a]);
+    }
+    if(!isfinite(first))return 0;
+    double final[2];
+    if(guide_project(m,g,last,final) || guide_project(m,g,first,target))return -1;
+    double seconds=first-at;
+    for(unsigned a=0;a<2;++a) {
+        double steps=round(fabs(target[a]-m->model.position[a])/quantum);
+        if(!isfinite(steps) || steps>INT32_MAX || steps/seconds>28444)return -1;
+    }
+    *end=first;return 1;
+}
+static int guide_stage(dw_mini_motor *m) {
+    if(guide_advance(&m->guide,moment(m)))return -1;
+    double target[2],end;int plan=guide_plan(m,&m->guide,target,&end);
+    if(plan<0)return -1;
+    if(!plan) {
+        m->hold_ra=m->guide.ra;m->hold_dec=m->guide.dec;m->guiding=0;return 0;
+    }
+    double seconds=end-moment(m);
+    if(seconds<=0)return -1;
+    m->guide_end=end;m->guide_deadline=end+3;
+    for(unsigned a=0;a<2;++a) {
+        double delta=target[a]-m->model.position[a],steps=round(fabs(delta)/quantum);
+        if(run_segment(m,a,delta,steps*quantum/seconds,GUIDE))return -1;
+        if(m->owned[a])m->guide_deadline=fmax(m->guide_deadline,
+            moment(m)+(double)m->segment[a].count/m->segment[a].word_a+3);
+    }
+    return 0;
+}
 int dw_mini_motor_service(dw_mini_motor *m) {
     if(!m) {errno=EINVAL;return -1;}
     if(pthread_mutex_trylock(&m->controller->aux_mutex))return 0;
@@ -326,7 +383,11 @@ int dw_mini_motor_service(dw_mini_motor *m) {
         }
     }
     if(m->goto_active && !m->owned[0] && !m->owned[1])m->goto_active=0;
-    if(m->guiding && !m->owned[0] && !m->owned[1] && moment(m)>=m->guide_end)m->guiding=0;
+    if(m->guiding && m->tracking && !m->goto_failed && !m->fault[0] && !m->fault[1] &&
+       !m->owned[0] && !m->owned[1] && moment(m)>=m->guide_end && guide_stage(m)) {
+        m->goto_failed=1;m->tracking=0;status=-1;
+        (void)stop_axis(m,0);(void)stop_axis(m,1);
+    }
     if((was_goto && !m->goto_active) || (was_guiding && !m->guiding))polar_anchor(m);
     if(m->model.polar && m->tracking && !m->guiding && !m->goto_active && !m->fault[0] && !m->fault[1] &&
        !(m->owned[0] && m->kind[0]==MANUAL)) {
@@ -516,9 +577,8 @@ static int point_request(dw_mini_motor *m,const dw_alpaca_request *q,dw_alpaca_r
     if(!m->owned[0] && !m->owned[1])m->goto_active=0;
     return 1;
 }
-/* One finite equatorial guide operation at a time. Project the offset and
- * sidereal motion onto both physical AltAz axes, never equate N/S/E/W with
- * mechanical axis IDs. Completion requires MCU counts, not a timer alone. */
+/* Independent RA/Dec pulse deadlines share a projected finite trajectory.
+ * Completion requires MCU counts and idle feedback for every stage. */
 static int guide_request(dw_mini_motor *m,const dw_alpaca_request *q,dw_alpaca_reply *r) {
     const char *s=q->member;
     int rate=!strcmp(s,"guideraterightascension") || !strcmp(s,"guideratedeclination");
@@ -549,54 +609,74 @@ static int guide_request(dw_mini_motor *m,const dw_alpaca_request *q,dw_alpaca_r
         fail(r,DW_INVALID_VALUE,"Guide direction and duration must be integers; duration is 0..60000ms");return 1;
     }
     if(!duration)return 1;
-    if(m->guiding) {fail(r,DW_INVALID_OPERATION,"Only one equatorial guide pulse can run at a time, including opposite axes");return 1;}
     if(!m->tracking || m->goto_active || m->requested[0] || m->requested[1]) {
         fail(r,DW_INVALID_OPERATION,"Pulse guiding requires tracking without slew or manual movement");return 1;
     }
-    if(m->fault[0] || m->fault[1] || !m->model.referenced) {
+    if(m->goto_failed || m->fault[0] || m->fault[1] || !m->model.referenced) {
         fail(r,DW_HARDWARE_UNAVAILABLE,"Guiding requires a valid reference and verified feedback");return 1;
     }
-    double lat,lon,utc,alt,az,t[2],seconds=duration/1000;
-    if(m->model.polar && equatorial(m,&m->hold_ra,&m->hold_dec)) {
-        fail(r,DW_VALUE_NOT_SET,"Sync a pointing reference before guiding");return 1;
-    }
     unsigned axis=direction<2?1:0;
-    double offset=m->guide_rate[axis]*seconds*(((unsigned)direction%2)?-1:1);
-    double ra=fmod(m->hold_ra+(axis?0:offset/15)+24,24),dec=m->hold_dec+(axis?offset:0);
-    if(dec < -90 || dec > 90 || sky(m,&lat,&lon,&utc) ||
-       sky_axes(m,ra,dec,lat,lon,utc+seconds,&alt,&az) ||
-       dw_mount_model_target(&m->model,alt,az,t)) {
-        fail(r,DW_INVALID_OPERATION,"Guide endpoint is outside the configured model or sky reference");return 1;
+    double at=moment(m),seconds=duration/1000;
+    if(m->guiding && m->guide.velocity[axis] && m->guide.until[axis]>at) {
+        fail(r,DW_INVALID_OPERATION,"A guide pulse is already active on this sky axis");return 1;
+    }
+    guide_motion next=m->guide;
+    if(!m->guiding) {
+        memset(&next,0,sizeof next);next.stamp=at;
+        if(equatorial(m,&next.ra,&next.dec)) {
+            fail(r,DW_VALUE_NOT_SET,"Sync a pointing reference and set site/UTC before guiding");return 1;
+        }
+    } else if(guide_advance(&next,at)) {
+        fail(r,DW_HARDWARE_UNAVAILABLE,"Guide clock or pointing reference is invalid");return 1;
+    }
+    next.velocity[axis]=m->guide_rate[axis]*(((unsigned)direction%2)?-1:1);
+    next.until[axis]=at+seconds;
+    double target[2],end;
+    if(guide_plan(m,&next,target,&end)!=1) {
+        fail(r,DW_INVALID_OPERATION,"Guide trajectory exceeds the sky model, travel or MCU frequency range");return 1;
     }
     for(unsigned a=0;a<2;++a) {
         int active;
         if(moving(m,a+1,&active)) {fail(r,DW_HARDWARE_UNAVAILABLE,"Cannot verify guide axis state");return 1;}
-        if(active && (!m->owned[a] || m->kind[a]!=TRACK)) {
+        if(active && (!m->owned[a] || (m->kind[a]!=TRACK && m->kind[a]!=GUIDE))) {
             fail(r,DW_INVALID_OPERATION,"Axis motion is owned by another operation");return 1;
         }
-        double steps=round(fabs(t[a]-m->model.position[a])/quantum);
-        if(!isfinite(steps) || steps>INT32_MAX || steps/seconds>28444) {
-            fail(r,DW_INVALID_VALUE,"Guide projection exceeds the MCU count/frequency range");return 1;
-        }
     }
+    /* A new orthogonal pulse changes the projected trajectory. Join the finite
+     * stage with measured partial counts before issuing its replacement. The
+     * existing sky pulse keeps its original deadline and integrated offset. */
     for(unsigned a=0;a<2;++a)if(m->owned[a] && stop_axis(m,a)) {
         m->goto_failed=1;m->tracking=0;
-        fail(r,DW_HARDWARE_UNAVAILABLE,"Tracking halt failed before guide pulse");return 1;
+        fail(r,DW_HARDWARE_UNAVAILABLE,"Motor halt failed before guide pulse");return 1;
     }
-    if(!m->model.referenced) {m->tracking=0;fail(r,DW_HARDWARE_UNAVAILABLE,"Tracking halt lost the pointing reference");return 1;}
-    m->guiding=1;m->guide_end=moment(m)+seconds;m->guide_deadline=m->guide_end+3;m->goto_failed=0;
-    for(unsigned a=0;a<2;++a) {
-        double delta=t[a]-m->model.position[a],steps=round(fabs(delta)/quantum);
-        if(run_segment(m,a,delta,steps*quantum/seconds,GUIDE)) {
+    if(!m->model.referenced || !m->tracking) {
+        m->goto_failed=1;m->tracking=0;fail(r,DW_HARDWARE_UNAVAILABLE,"Guide handoff lost tracking or the pointing reference");return 1;
+    }
+    at=moment(m);
+    if(m->guiding) {
+        next=m->guide;
+        if(guide_advance(&next,at)) {
             m->goto_failed=1;m->tracking=0;
-            (void)stop_axis(m,0);(void)stop_axis(m,1);
-            fail(r,DW_HARDWARE_UNAVAILABLE,"Guide command failed; verify halt and pointing reference");return 1;
+            fail(r,DW_HARDWARE_UNAVAILABLE,"Guide clock or pointing reference is invalid");return 1;
         }
-        if(m->owned[a])m->guide_deadline=fmax(m->guide_deadline,
-            moment(m)+(double)m->segment[a].count/m->segment[a].word_a+3);
+    } else {
+        memset(&next,0,sizeof next);next.stamp=at;
+        if(equatorial(m,&next.ra,&next.dec)) {
+            m->goto_failed=1;m->tracking=0;fail(r,DW_VALUE_NOT_SET,"Guide handoff lost the sky reference");return 1;
+        }
     }
-    m->hold_ra=ra;m->hold_dec=dec;return 1;
+    next.velocity[axis]=m->guide_rate[axis]*(((unsigned)direction%2)?-1:1);
+    next.until[axis]=at+seconds;m->guide=next;m->guiding=1;m->goto_failed=0;
+    if(guide_stage(m)) {
+        m->goto_failed=1;m->tracking=0;
+        (void)stop_axis(m,0);(void)stop_axis(m,1);
+        fail(r,DW_HARDWARE_UNAVAILABLE,"Guide stage failed; verify halt and pointing reference");return 1;
+    }
+    fprintf(stderr,"Mini guide sky_axis=%u duration_ms=%.0f until=%.6f other_until=%.6f stage_end=%.6f\n",
+        axis,duration,m->guide.until[axis],m->guide.until[!axis],m->guide_end);
+    return 1;
 }
+
 static void request_device_inner(void *v,const dw_alpaca_request *q,dw_alpaca_reply *r) {
     dw_mini_motor *m=v;const char *member=q->member;int focus=q->device==DW_FOCUSER;
     const char *client_text=param(q,"ClientID");
