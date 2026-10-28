@@ -37,10 +37,12 @@ bundle enables both cameras; rediscover Alpaca devices in NINA to select camera
 number 1. The tele camera's existing name, device number and UniqueID stay the
 same, so saved imaging profiles continue to identify it.
 
-Each wide exposure currently starts a fresh RAW stream and adds roughly seven
-seconds of setup/drain time. A 30-second request completed in about 37 seconds
-on the tested Mini. This capture path is not yet a continuous, low-latency guide
-stream.
+The wide camera retains an idle video handle while connected, avoiding repeated
+pipeline power-up during format checks and between exposures. Every exposure
+still starts a fresh RAW stream, drains startup frames and checks the timestamp
+against the requested integration interval. Abort, disconnect and mode shutdown
+join the worker, restore owned settings and release the connection handle. An
+exposure after abort can reopen it without reconnecting the Alpaca device.
 
 ## Mount and time
 

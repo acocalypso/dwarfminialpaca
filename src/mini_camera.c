@@ -23,8 +23,10 @@ struct dw_mini_camera {
     const char *path;
     uint32_t pixel_format;
     int manual_owned,original_manual;
+    int format_fd;
 };
 static int format_io(dw_mini_camera *camera,unsigned long request,struct v4l2_format *format) {
+    if(camera->format_fd>=0)return ioctl(camera->format_fd,request,format);
     int fd=open(camera->path,(request==VIDIOC_G_FMT?O_RDONLY:O_RDWR)|O_NONBLOCK|O_CLOEXEC);
     if(fd<0)return -1;
     int status=ioctl(fd,request,format),saved=errno;
@@ -45,12 +47,24 @@ static int snapshot(dw_mini_camera *camera,struct v4l2_format *format) {
 static int probe(void *context,const dw_camera_raw_profile *profile) {
     dw_mini_camera *camera=context;struct v4l2_format format;int compact;
     if(camera->compact_owned || camera->format_owned || strcmp(profile->path,camera->path) ||
-       snapshot(camera,&format) || camera->compact.read_compact(NULL,camera->sensor,&compact))return -1;
+       camera->sensor>1)return -1;
+    int opened=camera->sensor && camera->format_fd<0;
+    if(opened) {
+        camera->format_fd=open(camera->path,O_RDWR|O_NONBLOCK|O_CLOEXEC);
+        if(camera->format_fd<0)return -1;
+    }
+    if(snapshot(camera,&format) || camera->compact.read_compact(NULL,camera->sensor,&compact))goto failed;
     const struct v4l2_pix_format_mplane *p=&format.fmt.pix_mp;
     if(p->width!=1920 || p->height!=1080 || p->pixelformat!=camera->pixel_format || p->num_planes!=1) {
-        errno=ENOTSUP;return -1;
+        errno=ENOTSUP;goto failed;
     }
     return 0;
+failed:
+    if(opened) {
+        int fd=camera->format_fd,saved=errno;camera->format_fd=-1;
+        (void)close(fd);errno=saved;
+    }
+    return -1;
 }
 static int unprepare(void *context) {
     dw_mini_camera *camera=context;
@@ -73,16 +87,27 @@ static int unprepare(void *context) {
     }
     return 0;
 }
+static int release_camera(void *context) {
+    dw_mini_camera *camera=context;
+    if(unprepare(context))return -1;
+    if(camera->format_fd>=0) {
+        int fd=camera->format_fd;camera->format_fd=-1;
+        if(close(fd))return -1;
+    }
+    return 0;
+}
 static int prepare(void *context,const dw_camera_raw_profile *profile) {
     dw_mini_camera *camera=context;
+    /* The wide connection keeps one non-stream file description through format
+     * snapshot, RAW capture and restoration. Reopen only after a full release. */
     if(probe(context,profile) || snapshot(camera,&camera->prior) ||
-       camera->compact.read_compact(NULL,camera->sensor,&camera->original_compact))return -1;
+       camera->compact.read_compact(NULL,camera->sensor,&camera->original_compact))goto failed;
     if(camera->sensor) {
         int fd=open("/dev/v4l-subdev5",O_RDONLY|O_CLOEXEC);
-        if(fd<0)return -1;
+        if(fd<0)goto failed;
         struct v4l2_control control={.id=0x980916};
         int status=ioctl(fd,VIDIOC_G_CTRL,&control);if(close(fd))status=-1;
-        if(status)return -1;
+        if(status)goto failed;
         camera->original_manual=control.value;camera->manual_owned=1;
     }
     camera->compact_owned=camera->format_owned=1;
@@ -90,6 +115,22 @@ static int prepare(void *context,const dw_camera_raw_profile *profile) {
     /* Transfer the restoration lease even on an uncertain sysfs write. The
      * pre-stream gate rejects it; RAW stop then retries owned cleanup normally. */
     return 0;
+failed:
+    return -1;
+}
+static int wide_raw_open(void *context,const char *path,int flags) {
+    dw_mini_camera *camera=context;
+    if(camera->format_fd<0 || strcmp(path,camera->path) || (flags&O_ACCMODE)!=O_RDWR) {
+        errno=EINVAL;return -1;
+    }
+    /* Duplicate the same V4L2 file description, including queue ownership.
+     * RAW closes this descriptor before unprepare restores the format. Abort or
+     * disconnect releases the remaining non-stream connection descriptor. */
+    int fd=dup(camera->format_fd);
+    if(fd>=0 && fcntl(fd,F_SETFD,FD_CLOEXEC)) {
+        int saved=errno;(void)close(fd);errno=saved;return -1;
+    }
+    return fd;
 }
 static int pre_stream(void *context,const dw_camera_raw_profile *profile) {
     dw_mini_camera *camera=context;(void)profile;
@@ -181,6 +222,7 @@ static dw_mini_camera *create_camera(dw_controller *controller,unsigned sensor,
     (void)controller;(void)observer;(void)observer_context;errno=ENOTSUP;return NULL;
 #endif
     dw_mini_camera *camera=calloc(1,sizeof *camera);if(!camera)return NULL;
+    camera->format_fd=-1;
     camera->sensor=sensor;camera->path=sensor?"/dev/video11":"/dev/video0";
     camera->pixel_format=sensor?V4L2_PIX_FMT_SBGGR12:V4L2_PIX_FMT_SRGGB12;
     camera->compact=dw_camera_prepare_linux_ops();
@@ -205,6 +247,8 @@ static dw_mini_camera *create_camera(dw_controller *controller,unsigned sensor,
         config.capabilities.bayer_offset_x=config.capabilities.bayer_offset_y=1;
         config.job.camera=1;config.job.profile.path=camera->path;config.job.profile.bggr=1;
         config.job.plan_controls=wide_plan;
+        config.job.raw_ops.open=wide_raw_open;
+        config.release=release_camera;
         config.job.control_ops.open_i2c=wide_open;config.job.control_ops.write_i2c=wide_write;
     }
     config.job.raw_ops.context=camera;config.job.raw_ops.prepare=prepare;

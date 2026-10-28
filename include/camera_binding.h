@@ -12,8 +12,9 @@ typedef struct {
     dw_camera_job_config job;
     unsigned deadline_ms; /* Entire setup/control/capture bound, 1..3600000. */
     void *context;
-    /* Bounded readiness probe for the selected model/profile. Must release its
-     * own temporary resources on every return; never start a retained stream. */
+    /* Bounded readiness probe for the selected model/profile. Never start a
+     * retained stream. A non-stream connection lease requires release below;
+     * otherwise release all temporary resources before returning. */
     int (*probe)(void *,const dw_camera_raw_profile *);
     /* Explicit duration authority: report encoded/measured duration according to
      * the provider's documented policy. Returning requested time automatically
@@ -21,6 +22,10 @@ typedef struct {
     int (*duration)(void *,double requested,double *reported);
     /* Optional live read-only Celsius telemetry, using context. */
     int (*temperature)(void *,double *);
+    /* Optional connection-lease cleanup, after the worker/RAW resources have
+     * joined. Called on abort, disconnect and unbind, including cleanup retry.
+     * Not called merely between completed exposures. Uses context. */
+    int (*release)(void *);
 } dw_camera_binding_config;
 
 /* Allocates and registers, opens nothing. No implicit Linux device selection or

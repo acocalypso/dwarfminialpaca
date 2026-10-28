@@ -30,10 +30,16 @@ static int connect_camera(void *context) {
     dw_camera_binding *binding=context;
     return binding->config.probe(binding->config.context,&binding->config.job.profile);
 }
-static int stop_camera(void *context) {
+static int stop_job(void *context) {
     dw_camera_binding *binding=context;
     int status=dw_camera_job_destroy(binding->job);
     if(!status) binding->job=NULL;
+    return status;
+}
+static int stop_camera(void *context) {
+    dw_camera_binding *binding=context;
+    int status=stop_job(binding);
+    if(!status && binding->config.release)status=binding->config.release(binding->config.context);
     return status;
 }
 static int start_camera(void *context,uint64_t generation,double seconds,int gain,int light) {
@@ -41,7 +47,7 @@ static int start_camera(void *context,uint64_t generation,double seconds,int gai
     (void)light; /* HasShutter=false: capture cannot act on the Light flag. */
     /* A preceding completion can precede worker exit. Join it before reuse;
      * never join under the controller state lock. Failed leases remain owned. */
-    int status=stop_camera(binding);if(status) return status;
+    int status=stop_job(binding);if(status) return status;
     binding->job=dw_camera_job_create(&binding->config.job);
     if(!binding->job) return DW_JOB_INVALID;
     return dw_camera_job_start(binding->job,generation,seconds,gain,binding->config.deadline_ms);
