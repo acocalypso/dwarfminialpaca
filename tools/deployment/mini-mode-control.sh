@@ -34,9 +34,19 @@ matches() {
     alive "$1" && [ "$(stamp "$1")" = "$2" ] &&
         [ "$(busybox readlink "$proc/$1/exe" 2>/dev/null)" = "$3" ]
 }
+controller_stopped() {
+    [ "$(cat "$control/controller.stopped" 2>/dev/null)" = "$1 $2 0" ] &&
+        [ ! -e "$control/controller.pid" ] && [ ! -d "$control/controller.lock" ] &&
+        { ! alive "$1" || [ "$(stamp "$1")" != "$2" ]; }
+}
 case "${1:-}" in
 check|stop)
-    [ -r "$control/controller.pid" ] || exit 1
+    if [ ! -r "$control/controller.pid" ];then
+        [ "$1" = stop ] && [ -r "$control/controller.stopped" ] || exit 1
+        read -r pid born result <"$control/controller.stopped"
+        case "$pid:$born:$result" in *[!0-9:]*|:*|*::*|*:) exit 1;; esac
+        [ "$pid" -gt 1 ] && controller_stopped "$pid" "$born";exit $?
+    fi
     read -r pid born <"$control/controller.pid"
     case "$pid:$born" in *[!0-9:]*|:*|*:) exit 1;; esac
     [ "$pid" -gt 1 ] || exit 1
@@ -44,9 +54,16 @@ check|stop)
     [ "$1" != check ] || exit 0
     kill -TERM "$pid" || exit 1
     n=0
-    while alive "$pid" && [ "$n" -lt 600 ];do n=$((n+1));sleep 0.1;done
-    alive "$pid" && { echo 'Mode controller did not join';exit 1; }
-    [ "$(cat "$control/controller.stopped" 2>/dev/null)" = "$pid $born 0" ];exit $?;;
+    while [ "$n" -lt 1200 ];do
+        controller_stopped "$pid" "$born" && exit 0
+        if ! matches "$pid" "$born" "$(busybox readlink "$proc/$$/exe")";then
+            # It may have finished between the ledger read and identity check.
+            controller_stopped "$pid" "$born" && exit 0
+            echo 'Mode controller exited or changed identity without a successful shutdown record';exit 1
+        fi
+        n=$((n+1));sleep 0.1
+    done
+    echo 'Mode controller did not join';exit 1;;
 run) ;;
 *) echo 'Usage: mode-control.sh run|check|stop';exit 2;;
 esac
@@ -55,6 +72,7 @@ mkdir -p "$control" || exit 1
 chmod 700 "$control" || exit 1
 mkdir "$control/controller.lock" 2>/dev/null || { echo 'Mode control already owned';exit 1; }
 app_pid='';app_born='';app_exe='';actual=none
+readiness_pending=0;readiness_deadline=0;readiness_recover=0
 web_pid='';web_born='';network_pid='';network_born='';network_kind=none
 controller_born=$(stamp $$)
 . "$profile"
@@ -75,6 +93,7 @@ record_started() {
 }
 clear_app() {
     app_pid='';app_born='';app_exe='';actual=none
+    readiness_pending=0;readiness_recover=0
     rm -f "$control/application.pid" "$persistent/candidate.pid"
     publish mode.actual none
 }
@@ -120,14 +139,40 @@ start_app() {
     fi
     app_born=$(stamp "$app_pid")
     record_started "$app_pid" "$app_exe" || return 1
+    readiness_pending=1;readiness_recover=1
+    readiness_deadline=$(busybox awk '{print int($1)+120}' "$proc/uptime")
     printf '%s %s %s %s\n' "$app_pid" "$app_born" "$app_exe" "$actual" >"$control/application.pid"
     [ "$actual" != alpaca ] || printf '%s %s\n' "$app_pid" "$app_born" >"$persistent/candidate.pid"
     while [ "$i" -lt 30 ];do
         matches "$app_pid" "$app_born" "$app_exe" || return 1
-        if sh "$health" "$actual";then publish mode.actual "$actual";return 0;fi
+        if sh "$health" "$actual";then readiness_pending=0;publish mode.actual "$actual";return 0;fi
         i=$((i+1));sleep 1
     done
-    return 1
+    # The verified owner is still starting. Keep it exclusive and let the main
+    # loop reconcile readiness instead of killing a late but healthy startup.
+    publish mode.actual "$actual"
+    return 0
+}
+publish_app_state() {
+    publish mode.actual "$actual"
+    if [ "$readiness_pending" = 1 ];then publish mode.state starting
+    else publish mode.state ready;fi
+}
+reconcile_readiness() {
+    [ "$readiness_pending" = 1 ] || return 0
+    matches "$app_pid" "$app_born" "$app_exe" || return 0
+    if sh "$health" "$actual";then
+        local expected=$stock_md5
+        [ "$actual" != alpaca ] || expected=$candidate_md5
+        [ "$(digest "$proc/$app_pid/exe")" = "$expected" ] || { failure identity_failed;return 0; }
+        readiness_pending=0
+        publish mode.actual "$actual"
+        # A fallback may be healthy while the requested transition still failed.
+        if [ "$readiness_recover" = 1 ];then publish mode.error none;publish mode.state ready;fi
+    elif [ "$readiness_recover" = 1 ] &&
+        [ "$(busybox awk '{print int($1)}' "$proc/uptime")" -ge "$readiness_deadline" ];then
+        publish mode.error start_failed;publish mode.state error
+    fi
 }
 start_network() {
     local i=0
@@ -160,7 +205,7 @@ idle_check() {
     no_app_owner && "$guard" /dev/ttyS3 921600 --idle-check >>"$persistent/mode-idle.log" 2>&1 &&
         [ "$(cat "$gpio/gpio71/value" 2>/dev/null)" = 1 ] && [ "$(cat "$gpio/gpio3/value" 2>/dev/null)" = 1 ]
 }
-failure() { publish mode.error "$1";publish mode.state error; }
+failure() { readiness_recover=0;publish mode.error "$1";publish mode.state error; }
 restore_stock() {
     stop_app && idle_check && stop_network && start_app stock
 }
@@ -175,7 +220,7 @@ transition() {
         [ ! -L "$candidate" ] && [ "$(digest "$candidate")" = "$candidate_md5" ] || { failure identity_failed;return 0; }
     fi
     if [ "$requested" = "$actual" ] && [ -n "$app_pid" ] && matches "$app_pid" "$app_born" "$app_exe";then
-        if sh "$health" "$actual";then publish mode.error none;publish mode.state ready;return 0;fi
+        if sh "$health" "$actual";then readiness_pending=0;publish mode.error none;publish mode.state ready;return 0;fi
     fi
     publish mode.state switching;publish mode.error none
     if [ "$network_kind" = stock ];then
@@ -185,9 +230,9 @@ transition() {
     idle_check || { failure stop_failed;return 0; }
     stop_network || { failure network_failed;return 0; }
     if [ "$requested" = alpaca ];then
-        if start_network && start_app alpaca;then publish mode.state ready;return 0;fi
+        if start_network && start_app alpaca;then publish_app_state;return 0;fi
         if restore_stock;then failure start_failed;else failure recovery_failed;fi
-    elif start_app stock;then publish mode.state ready
+    elif start_app stock;then publish_app_state
     else
         if [ "$previous" = alpaca ];then
             if restore_alpaca;then failure start_failed;else failure recovery_failed;fi
@@ -241,8 +286,10 @@ publish mount.geometry "$mount_mode";publish mount.available "$mount_mode_availa
 publish mode.actual "$actual";publish mode.error none;publish mode.state starting
 if [ "$actual" = stock ];then
     printf '%s %s %s %s\n' "$app_pid" "$app_born" "$app_exe" "$actual" >"$control/application.pid"
-    if sh "$health" stock;then publish mode.state ready;else failure start_failed;fi
-elif start_app stock;then publish mode.state ready
+    readiness_pending=1;readiness_recover=1
+    readiness_deadline=$(busybox awk '{print int($1)+120}' "$proc/uptime")
+    reconcile_readiness
+elif start_app stock;then publish_app_state
 else failure start_failed;fi
 network_misses=0
 while :;do
@@ -254,6 +301,7 @@ while :;do
             if restore_stock;then failure start_failed;else failure recovery_failed;fi
         else stop_app;failure start_failed;fi
     fi
+    reconcile_readiness
     if [ "$actual" = alpaca ] && [ "$network_kind" = managed ];then
         if alive "$network_pid" && [ "$(stamp "$network_pid")" = "$network_born" ] && sh "$network" check;then network_misses=0
         else

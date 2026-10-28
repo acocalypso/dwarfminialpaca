@@ -21,6 +21,17 @@ Cleanup retains the launcher's identity and can recover a late daemon only when
 its executable, session identity and private configuration path match this
 network owner. Unidentified network processes still block the handoff.
 
+An application that is still starting after the initial readiness checks keeps
+exclusive ownership. The browser reports `starting` while the controller checks
+that same process for readiness; it does not launch a competing application.
+After the startup deadline, an unready application reports `start_failed`.
+If it later becomes healthy with the same process identity and pinned binary,
+the browser returns to `ready`. Errors from a failed transition's fallback are
+retained so a healthy fallback is not mistaken for the requested mode.
+Shutdown waits for the matching successful cleanup record. Retrying a completed
+stop succeeds only when that controller is gone and its PID file and lock have
+been removed; failed cleanup or a new controller still blocks it.
+
 The installer adds the native Alpaca executable, browser, mode/network helpers,
 original startup copy and shutdown hook. It changes `/userdata/run.sh` to start
 the mode controller at boot. **Stock remains the default operating mode.** The
