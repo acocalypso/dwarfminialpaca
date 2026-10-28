@@ -92,7 +92,7 @@ static void buffer(struct v4l2_buffer *b,struct v4l2_plane *p,unsigned index,siz
 }
 int dw_camera_raw_start(dw_camera_raw *r,const dw_camera_raw_profile *p) {
     if(!r||!r->initialized||!p||!p->path||!p->width||!p->height||
-        p->width>8192||p->height>8192||
+        p->width>8192||p->height>8192||(p->bggr!=0 && p->bggr!=1)||
         (size_t)p->width*p->height>DW_IMAGE_FRAME_MAX_PIXELS)return DW_RAW_INVALID;
     if(r->fd>=0||r->prepared||r->streaming||r->buffer_count)return DW_RAW_BUSY;
     size_t path_size=strnlen(p->path,sizeof(r->path));
@@ -107,11 +107,12 @@ int dw_camera_raw_start(dw_camera_raw *r,const dw_camera_raw_profile *p) {
     if(r->fd<0)goto failed;
     struct v4l2_format format={0};format.type=V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE;
     format.fmt.pix_mp.width=p->width;format.fmt.pix_mp.height=p->height;
-    format.fmt.pix_mp.pixelformat=V4L2_PIX_FMT_SRGGB12;
+    uint32_t pixel_format=p->bggr?V4L2_PIX_FMT_SBGGR12:V4L2_PIX_FMT_SRGGB12;
+    format.fmt.pix_mp.pixelformat=pixel_format;
     if(call(r,VIDIOC_S_FMT,&format))goto failed;
     struct v4l2_pix_format_mplane *f=&format.fmt.pix_mp;
     if(format.type!=V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE||f->width!=p->width||f->height!=p->height||
-       f->pixelformat!=V4L2_PIX_FMT_SRGGB12||f->num_planes!=1||
+       f->pixelformat!=pixel_format||f->num_planes!=1||
        f->plane_fmt[0].bytesperline<(size_t)p->width*2||
        f->plane_fmt[0].bytesperline>SIZE_MAX/p->height||
        f->plane_fmt[0].sizeimage<(size_t)f->plane_fmt[0].bytesperline*p->height||

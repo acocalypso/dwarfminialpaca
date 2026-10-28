@@ -229,6 +229,7 @@ int dw_alpaca_contract(const dw_alpaca_request *request) {
             !strcmp(request->member,"description") ||
             !strcmp(request->member,"configureddevices"))?0:-1;
     }
+    if(request->number>1 || (request->number && request->device!=DW_CAMERA))return -1;
     unsigned mask;
     switch(request->device) {
     case DW_CAMERA:mask=1;break;

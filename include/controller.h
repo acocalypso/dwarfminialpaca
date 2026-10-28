@@ -69,6 +69,9 @@ typedef struct dw_controller {
     uint64_t filter_generation;
     dw_native native;
     double configured_exposure_seconds;
+    /* Optional caller-owned camera #1 controller. Set before serving; retain
+     * until API callers are quiescent. It owns independent capture state. */
+    struct dw_controller *wide_camera;
 } dw_controller;
 /* Configure once before serving requests; path must be absolute. */
 int dw_controller_site_settings(dw_controller *,const char *path);

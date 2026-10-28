@@ -3,7 +3,7 @@
 Native ASCOM Alpaca for DWARF Mini, with a browser interface to switch between
 the original DWARFLAB application and the Alpaca runtime.
 
-The runtime provides camera, telescope, filter-wheel and focuser devices
+The runtime provides telephoto and wide-angle cameras, telescope, filter-wheel and focuser devices
 through the existing Mini Linux hardware interfaces. The independent mode
 controller transfers hardware ownership between stock Bilbo and Alpaca while
 keeping the browser service available.

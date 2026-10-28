@@ -1,10 +1,11 @@
 # Alpaca devices
 
-HTTP defaults to 11111 and discovery to UDP 32227. Device number is 0 for Camera,
-Telescope, FilterWheel and Focuser. Names use `Dwarf_Mini_<identifier>`, derived
+HTTP defaults to 11111 and discovery to UDP 32227. The tele camera, Telescope,
+FilterWheel and Focuser use device number 0; the wide camera uses camera number
+1. Names use `Dwarf_Mini_<identifier>`, derived
 from the device serial or supplied through `--device-id`.
 
-Physical providers are opt-in: `--mini-camera`, `--mini-mount`, `--mini-filter`
+Physical providers are opt-in: `--mini-camera`, `--mini-wide-camera`, `--mini-mount`, `--mini-filter`
 and `--mini-focuser` (healthy unit) or `--mini-focuser-readonly` (damaged unit).
 Simulation cannot be mixed with physical providers.
 
@@ -18,6 +19,22 @@ with approximately 27 µs to 190 seconds integration. Exposure-latch timing and
 optical calibration remain hardware-dependent. ImageBytes and JSON share a
 retained frame snapshot. CCDTemperature reports CPU temperature; no cooling
 control is advertised.
+
+The OS02K10 wide camera is a separate device named
+`Dwarf_Mini_<identifier> Wide Camera`, at `/api/v1/camera/1/`. Its profile is
+1920x1080 color, 2.9 micrometre pixels, undebayered 12-bit BGGR in 16-bit
+containers. It reports SensorType=RGGB with BayerOffsetX=BayerOffsetY=1 so
+clients reconstruct the BGGR layout. Gain is exposed in sensor register units
+from 71 to 2500; exposure requests range from 14 microseconds to 30 seconds.
+Reported duration follows register quantization, rather than a calibrated
+measurement of optical integration.
+
+Both cameras have independent connection, exposure, gain, ROI and retained-image
+state. ImageBytes and JSON are available for each. Disconnecting or aborting one
+camera does not clear the other's image. Both report CPU temperature. The add-on
+bundle enables both cameras; rediscover Alpaca devices in NINA to select camera
+number 1. The tele camera's existing name, device number and UniqueID stay the
+same, so saved imaging profiles continue to identify it.
 
 ## Mount and time
 

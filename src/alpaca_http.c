@@ -144,10 +144,12 @@ static int request(int fd,dw_alpaca_request *q,int *format) {
     else if(!strcmp(path,"/management/v1/configureddevices")) {q->device=-1;strcpy(q->member,"configureddevices");}
     else {
         char device[32];unsigned number;
-        if(sscanf(path,"/api/v1/%31[^/]/%u/%63[a-z]%c",device,&number,q->member,&extra)!=3 || number!=0) return -1;
+        if(sscanf(path,"/api/v1/%31[^/]/%u/%63[a-z]%c",device,&number,q->member,&extra)!=3 ||
+           number>1 || (number && strcmp(device,"camera"))) return -1;
         /* Reject noncanonical /00/ and signs as well as extra URL segments. */
-        char canonical[160];snprintf(canonical,sizeof(canonical),"/api/v1/%s/0/%s",device,q->member);
+        char canonical[160];snprintf(canonical,sizeof(canonical),"/api/v1/%s/%u/%s",device,number,q->member);
         if(strcmp(canonical,path)) return -1;
+        q->number=number;
         if(!strcmp(device,"camera")) q->device=DW_CAMERA;
         else if(!strcmp(device,"telescope")) q->device=DW_TELESCOPE;
         else if(!strcmp(device,"focuser")) q->device=DW_FOCUSER;

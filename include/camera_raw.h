@@ -8,7 +8,7 @@
 #include <stdint.h>
 enum {DW_RAW_INVALID=-40,DW_RAW_IO=-41,DW_RAW_FORMAT=-42,DW_RAW_TIMEOUT=-43,
       DW_RAW_BUSY=-44,DW_RAW_NOT_READY=-45,DW_RAW_MEMORY=-46};
-typedef struct {const char *path;unsigned width,height;} dw_camera_raw_profile;
+typedef struct {const char *path;unsigned width,height;int bggr;} dw_camera_raw_profile;
 /* Explicit descriptor construction opens nothing. Additional negotiated sizes
  * may be supplied explicitly; these defaults are observations, not sensorlimits. */
 int dw_camera_raw_default_profile(unsigned camera,unsigned resolution,dw_camera_raw_profile *);

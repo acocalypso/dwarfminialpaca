@@ -13,6 +13,7 @@ enum { DW_NOT_IMPLEMENTED=1024, DW_INVALID_VALUE=1025, DW_VALUE_NOT_SET=1026,
 typedef struct { char name[64], value[256]; } dw_alpaca_param;
 typedef struct {
     int put, device;
+    unsigned number; /* Alpaca DeviceNumber, independent of device type. */
     char member[64];
     dw_alpaca_param params[32];
     size_t count;
@@ -28,7 +29,7 @@ typedef struct {
     char message[128], value[4096];
     dw_sim_image snapshot;
 } dw_alpaca_reply;
-/* Explicit provider policy, not inferred physical sensor limits. RGGB12 only;
+/* Explicit provider policy, not inferred physical sensor limits. Bayer12 only;
  * zero pixel pitch means unknown. No gain/full-well calibration is invented. */
 typedef struct {
     unsigned width,height;
@@ -38,10 +39,13 @@ typedef struct {
     /* Optional provider identity, copied with the profile. Empty is unknown.
      * Printable ASCII excluding JSON quote/backslash, at most63 characters. */
     char sensor_name[64];
+    unsigned bayer_offset_x,bayer_offset_y; /* Relative to an RGGB origin. */
 } dw_raw_camera_profile;
 typedef struct {
     dw_backend backend;
     char device_identifier[65];
+    unsigned camera_number;
+    int wide_camera_available;
     uint32_t transaction;
     int connected[DW_DEVICE_COUNT];
     int num_x,num_y,start_x,start_y,bin_x,bin_y,gain;

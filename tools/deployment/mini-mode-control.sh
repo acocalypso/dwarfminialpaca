@@ -109,7 +109,7 @@ start_app() {
         network_kind=stock
     else
         [ ! -L "$candidate" ] && [ "$(digest "$candidate")" = "$candidate_md5" ] || return 1
-        set -- --alpaca --site-settings "$persistent/site.settings" --mini-filter --mini-camera --mini-mount --bind 0.0.0.0
+        set -- --alpaca --site-settings "$persistent/site.settings" --mini-filter --mini-camera --mini-wide-camera --mini-mount --bind 0.0.0.0
         @FOCUSER_ARGUMENTS@
         @DIRECTION_ARGUMENTS@
         @TRAVEL_ARGUMENTS@

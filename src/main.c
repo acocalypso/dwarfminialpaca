@@ -21,13 +21,16 @@ static void *shutdown_hardware(void *arg) {
     (void)signal_number;
     pthread_mutex_lock(&controller->mutex);controller->shutting_down=1;
     pthread_mutex_unlock(&controller->mutex);
+    dw_controller *wide=controller->wide_camera;
+    if(wide) {pthread_mutex_lock(&wide->mutex);wide->shutting_down=1;pthread_mutex_unlock(&wide->mutex);}
     /* Keep retrying retained cleanup instead of exiting with live DMA/leases.
      * Recovery must refuse to start stock until this process has exited. */
     for(;;) {
         int motors=dw_controller_unbind_aux(controller);
         int camera=dw_controller_unbind_camera(controller);
+        int wide_camera=wide?dw_controller_unbind_camera(wide):0;
         int filter=dw_controller_unbind_filter(controller);
-        if(!motors && !camera && !filter && !dw_time_sync_stop(services->time_sync))_exit(0);
+        if(!motors && !camera && !wide_camera && !filter && !dw_time_sync_stop(services->time_sync))_exit(0);
         sleep(1);
     }
 }
@@ -60,11 +63,12 @@ int main(int argc, char **argv) {
     double travel_yaw=0,travel_pitch=0;
     int unrestricted=0,polar=0,mode_set=0;
     unsigned port=11111,alpaca_port=11111,discovery=32227;
-    int port_set=0,mini_filter=0,mini_camera=0,mini_mount=0,mini_focus=0,positive_yaw=-1,positive_pitch=-1;dw_backend backend=DW_BACKEND_UNAVAILABLE;
+    int port_set=0,mini_filter=0,mini_camera=0,mini_wide=0,mini_mount=0,mini_focus=0,positive_yaw=-1,positive_pitch=-1;dw_backend backend=DW_BACKEND_UNAVAILABLE;
     for(int i=1;i<argc;++i) {
         if(!strcmp(argv[i],"--simulate")) backend=DW_BACKEND_SIMULATED;
         else if(!strcmp(argv[i],"--mini-filter")) mini_filter=1;
         else if(!strcmp(argv[i],"--mini-camera")) mini_camera=1;
+        else if(!strcmp(argv[i],"--mini-wide-camera")) mini_wide=1;
         else if(!strcmp(argv[i],"--mini-mount")) mini_mount=1;
         else if(!strcmp(argv[i],"--mini-focuser-readonly")) {
             if(mini_focus==2) {fputs("Choose one focuser mode\n",stderr);return 2;}mini_focus=1;
@@ -116,7 +120,7 @@ int main(int argc, char **argv) {
             else if(is_alpaca) alpaca_port=(unsigned)v;
             else {port=(unsigned)v;port_set=1;}
         } else {
-            fprintf(stderr,"Usage: %s [--simulate] [--alpaca] [--device-id identifier] [--site-settings /absolute/path] [--time-server NUMERIC_IP [--time-port 123] [--time-timeout-ms 1000] [--time-retry-ms 15000]] [--mini-filter] [--mini-camera] [--mini-mount] [--mini-mount-directions yaw,pitch] [--mini-mount-mode altaz|eq-north|eq-south] [--mini-mount-travel yaw_degrees,pitch_degrees|--mini-mount-unrestricted] [--mini-focuser|--mini-focuser-readonly] [--bind IPv4] [--port PORT] [--alpaca-port 11111] [--discovery-port 32227|0]\n",argv[0]);
+            fprintf(stderr,"Usage: %s [--simulate] [--alpaca] [--device-id identifier] [--site-settings /absolute/path] [--time-server NUMERIC_IP [--time-port 123] [--time-timeout-ms 1000] [--time-retry-ms 15000]] [--mini-filter] [--mini-camera] [--mini-wide-camera] [--mini-mount] [--mini-mount-directions yaw,pitch] [--mini-mount-mode altaz|eq-north|eq-south] [--mini-mount-travel yaw_degrees,pitch_degrees|--mini-mount-unrestricted] [--mini-focuser|--mini-focuser-readonly] [--bind IPv4] [--port PORT] [--alpaca-port 11111] [--discovery-port 32227|0]\n",argv[0]);
             return !strcmp(argv[i],"--help")?0:2;
         }
     }
@@ -126,7 +130,7 @@ int main(int argc, char **argv) {
             fputs("Network time requires a numeric IP\n",stderr);return 2;
         }
     }
-    if((mini_filter || mini_camera || mini_mount || mini_focus || positive_yaw>=0) && backend==DW_BACKEND_SIMULATED) {
+    if((mini_filter || mini_camera || mini_wide || mini_mount || mini_focus || positive_yaw>=0) && backend==DW_BACKEND_SIMULATED) {
         fputs("Mini physical providers cannot be combined with simulation\n",stderr);return 2;
     }
     if(positive_yaw>=0 && !mini_mount) {fputs("Mount directions require --mini-mount\n",stderr);return 2;}
@@ -142,7 +146,16 @@ int main(int argc, char **argv) {
     if(dw_controller_init(&controller,backend)) {perror("controller");return 1;}
     if(site_settings && dw_controller_site_settings(&controller,site_settings)) {perror("Site settings");dw_controller_destroy(&controller);return 1;}
     if(configure_identity(&controller.native,device_identifier)) {perror("Device identifier");dw_controller_destroy(&controller);return 2;}
-    int hardware=mini_camera || mini_filter || mini_mount || mini_focus;
+    dw_controller wide_controller;
+    if(mini_wide) {
+        if(dw_controller_init(&wide_controller,DW_BACKEND_UNAVAILABLE) ||
+           dw_native_set_identifier(&wide_controller.native,controller.native.device_identifier)) {
+            perror("Wide camera controller");return 1;
+        }
+        wide_controller.native.camera_number=1;controller.wide_camera=&wide_controller;
+        controller.native.wide_camera_available=1;
+    }
+    int hardware=mini_camera || mini_wide || mini_filter || mini_mount || mini_focus;
     /* Hardware workers inherit blocked shutdown signals; sigwait owns cleanup. */
     if(hardware) {
         sigset_t signals;sigemptyset(&signals);sigaddset(&signals,SIGTERM);sigaddset(&signals,SIGINT);
@@ -165,6 +178,9 @@ int main(int argc, char **argv) {
     dw_mini_camera *camera=NULL;
     if(mini_camera && !(camera=dw_mini_camera_create(&controller))) {
         perror("Mini camera registration");return 1;
+    }
+    if(mini_wide && !dw_mini_wide_camera_create(&wide_controller)) {
+        perror("Mini wide camera registration");return 1;
     }
     dw_mini_motor *motors=NULL;
     if((mini_mount || mini_focus) && !(motors=dw_mini_motor_create_configured(&controller,mini_mount,mini_focus,positive_yaw,positive_pitch))) {

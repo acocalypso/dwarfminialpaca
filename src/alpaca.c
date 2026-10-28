@@ -108,7 +108,8 @@ int dw_native_configure_raw_camera(dw_native *s,const dw_raw_camera_profile *p) 
        !isfinite(p->exposure_resolution) || p->exposure_min<=0 ||
        p->exposure_max<p->exposure_min || p->exposure_resolution<=0 ||
        !isfinite(p->pixel_size_x) || !isfinite(p->pixel_size_y) ||
-       p->pixel_size_x<0 || p->pixel_size_y<0) {errno=EINVAL;return -1;}
+       p->pixel_size_x<0 || p->pixel_size_y<0 ||
+       p->bayer_offset_x>1 || p->bayer_offset_y>1) {errno=EINVAL;return -1;}
     size_t name_length=strnlen(p->sensor_name,sizeof(p->sensor_name));
     if(name_length==sizeof(p->sensor_name)) {errno=EINVAL;return -1;}
     for(size_t i=0;i<name_length;++i) {
@@ -150,7 +151,8 @@ static int common(dw_native *s,const dw_alpaca_request *q,dw_alpaca_reply *r) {
         return 1;
     }
     if(q->put) return 0;
-    if(!strcmp(m,"name")) value(r,"\"Dwarf_Mini_%s %s\"",s->device_identifier,names[q->device]);
+    if(!strcmp(m,"name")) value(r,"\"Dwarf_Mini_%s %s\"",s->device_identifier,
+        q->device==DW_CAMERA && s->camera_number==1?"Wide Camera":names[q->device]);
     else if(!strcmp(m,"description")) value(r,"\"Independent native controller; simulated devices\"");
     else if(!strcmp(m,"driverinfo")) value(r,"\"C native runtime, no bilbo workflow dependency; backend %s\"",s->backend==DW_BACKEND_SIMULATED?"simulated":"unavailable");
     else if(!strcmp(m,"driverversion")) value(r,"\"%s\"",DW_VERSION);
@@ -180,7 +182,7 @@ static void camera(dw_native *s,const dw_alpaca_request *q,dw_alpaca_reply *r,do
             else value(r,"%d",!strcmp(m,"electronsperadu")?1:65535);
         }
         else if(!strcmp(m,"bayeroffsetx") || !strcmp(m,"bayeroffsety")) {
-            if(p) value(r,"0"); /* Pattern origin is full-frame (0,0), not ROI. */
+            if(p) value(r,"%u",!strcmp(m,"bayeroffsetx")?p->bayer_offset_x:p->bayer_offset_y);
             else fail(r,DW_NOT_IMPLEMENTED,"Monochrome images have no Bayer offsets");
         }
         else if(!strcmp(m,"gainmin")) value(r,"%d",p?p->gain_min:0);
@@ -194,7 +196,8 @@ static void camera(dw_native *s,const dw_alpaca_request *q,dw_alpaca_reply *r,do
             value(r,"%s",s->backend==DW_BACKEND_SIMULATED?"true":"false");
         else if(!strcmp(m,"canfastreadout") || !strcmp(m,"cangetcoolerpower") ||
                 !strcmp(m,"cansetccdtemperature") || !strcmp(m,"hasshutter") || !strcmp(m,"canpulseguide")) value(r,"false");
-        else if(!strcmp(m,"readoutmodes")) value(r,"[\"%s\"]",p?"RGGB12 in LE16":"Synthetic RAW16");
+        else if(!strcmp(m,"readoutmodes")) value(r,"[\"%s\"]",p?
+            (p->bayer_offset_x && p->bayer_offset_y?"BGGR12 in LE16":"RGGB12 in LE16"):"Synthetic RAW16");
         else if(!strcmp(m,"readoutmode")) value(r,"0");
         else goto dynamic;
         return;
@@ -445,6 +448,13 @@ void dw_alpaca_dispatch(dw_native *s,const dw_alpaca_request *q,dw_alpaca_reply 
                 int n=snprintf(r->value+used,sizeof(r->value)-used,
                     "%s{\"DeviceName\":\"Dwarf_Mini_%s %s\",\"DeviceType\":\"%s\",\"DeviceNumber\":0,\"UniqueID\":\"dwarfmini-%s-%s-0\"}",
                     i?",":"",s->device_identifier,labels[i],types[i],s->device_identifier,keys[i]);
+                if(n<0 || (size_t)n>=sizeof(r->value)-used-1) {fail(r,DW_INVALID_OPERATION,"Device identity serialization failed");return;}
+                used+=(size_t)n;
+            }
+            if(s->wide_camera_available) {
+                int n=snprintf(r->value+used,sizeof(r->value)-used,
+                    ",{\"DeviceName\":\"Dwarf_Mini_%s Wide Camera\",\"DeviceType\":\"Camera\",\"DeviceNumber\":1,\"UniqueID\":\"dwarfmini-%s-camera-1\"}",
+                    s->device_identifier,s->device_identifier);
                 if(n<0 || (size_t)n>=sizeof(r->value)-used-1) {fail(r,DW_INVALID_OPERATION,"Device identity serialization failed");return;}
                 used+=(size_t)n;
             }

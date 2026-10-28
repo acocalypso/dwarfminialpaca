@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "controller.h"
+#include "alpaca_contract.h"
 #include <errno.h>
 #include <math.h>
 #include <string.h>
@@ -27,6 +28,7 @@ int dw_controller_set_utc(dw_controller *c,double utc) {return set_utc(c,utc,0);
 int dw_controller_initialize_utc(dw_controller *c,double utc) {return set_utc(c,utc,1);}
 int dw_controller_init(dw_controller *c,dw_backend backend) {
     c->shutting_down=0;
+    c->wide_camera=NULL;
     int error=pthread_mutex_init(&c->mutex,NULL);
     if(error) {errno=error;return -1;}
     error=pthread_mutex_init(&c->camera_mutex,NULL);
@@ -304,6 +306,22 @@ static void save_site(dw_controller *c,const dw_alpaca_request *q,dw_alpaca_repl
     pthread_mutex_unlock(&c->site_mutex);
 }
 void dw_controller_alpaca(dw_controller *c,const dw_alpaca_request *q,dw_alpaca_reply *r) {
+    if(q->device==DW_CAMERA && q->number) {
+        if(q->number!=1 || !c->wide_camera || dw_alpaca_contract(q)) {
+            pthread_mutex_lock(&c->mutex);rejected(c,q,r,DW_INVALID_VALUE,"Camera number is not configured");
+            pthread_mutex_unlock(&c->mutex);return;
+        }
+        dw_controller *wide=c->wide_camera;
+        /* Both cameras use the mount/client UTC, including on devices whose
+         * Linux wall clock is unset. Never share exposure generations/frames. */
+        pthread_mutex_lock(&c->mutex);pthread_mutex_lock(&wide->mutex);
+        wide->native.utc_set=c->native.utc_set;
+        wide->native.utc_reference=c->native.utc_reference;
+        wide->native.utc_monotonic=c->native.utc_monotonic;
+        pthread_mutex_unlock(&wide->mutex);pthread_mutex_unlock(&c->mutex);
+        dw_alpaca_request routed=*q;routed.number=0;
+        dw_controller_alpaca(wide,&routed,r);return;
+    }
     if(!q->put && q->device==DW_CAMERA && !strcmp(q->member,"ccdtemperature")) {
         camera_temperature(c,q,r);return;
     }
