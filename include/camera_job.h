@@ -19,6 +19,9 @@ typedef struct {
     dw_camera_raw_profile profile;
     dw_camera_raw_ops raw_ops;
     dw_camera_control_ops control_ops;
+    /* Optional pure sensor-specific planner. Context is control_ops.context;
+     * writes no hardware. Output order is manual, gain, exposure. */
+    int (*plan_controls)(void *,double,int,dw_camera_control_plan plans[3]);
     /* Some sensor drivers replay cached controls during STREAMON. Opt in to
      * manual/gain/exposure programming afterwards. A short startup exposure, when configured,
      * is also seeded before STREAMON to replace cached long exposures. */
@@ -64,6 +67,8 @@ typedef struct {
  * these two stages. Optional startup frames are drained before delivery.
  * This fresh-stream policy is not proof of sensor latching/exposure timing. */
 dw_camera_job *dw_camera_job_create(const dw_camera_job_config *);
+int dw_camera_job_plan(const dw_camera_job_config *,double seconds,int gain,
+    dw_camera_control_plan plans[3]);
 /* One accepted request produces exactly one completion/failure callback after
  * cleanup. start rejects an active OR unjoined job. deadline_ms1..3600000
  * covers setup/control/capture, checked between bounded provider operations.

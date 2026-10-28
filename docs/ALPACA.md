@@ -25,7 +25,8 @@ The OS02K10 wide camera is a separate device named
 1920x1080 color, 2.9 micrometre pixels, undebayered 12-bit BGGR in 16-bit
 containers. It reports SensorType=RGGB with BayerOffsetX=BayerOffsetY=1 so
 clients reconstruct the BGGR layout. Gain is exposed in sensor register units
-from 71 to 2500; exposure requests range from 14 microseconds to 30 seconds.
+from 0 to 2500; exposure requests range from 14 microseconds to 30 seconds.
+Low gains follow the shipped driver's minimum digital-gain floor.
 Reported duration follows register quantization, rather than a calibrated
 measurement of optical integration.
 

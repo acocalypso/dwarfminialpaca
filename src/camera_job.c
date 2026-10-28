@@ -21,6 +21,7 @@ struct dw_camera_job {
     int joinable,joining;
     uint64_t token,deadline;
     double requested;
+    int gain;
     int hook_status,hook_provider;
 };
 static uint64_t milliseconds(dw_camera_job *job) {
@@ -33,10 +34,18 @@ static int interrupted(dw_camera_job *job) {
     uint64_t now=milliseconds(job);
     return now==UINT64_MAX || now>=job->deadline?DW_JOB_TIMEOUT:0;
 }
+int dw_camera_job_plan(const dw_camera_job_config *config,double seconds,int gain,
+    dw_camera_control_plan plans[3]) {
+    if(!config || !plans)return DW_JOB_INVALID;
+    if(config->plan_controls)return config->plan_controls(config->control_ops.context,seconds,gain,plans);
+    return dw_camera_plan_sensor_manual(config->camera,1,&plans[0]) ||
+        dw_camera_plan_gain(config->camera,gain,&plans[1]) ||
+        dw_camera_plan_exposure(config->camera,seconds,&plans[2])?DW_JOB_INVALID:0;
+}
 static int apply_controls(dw_camera_job *job,int startup) {
     dw_camera_control_plan plans[3];memcpy(plans,job->plans,sizeof plans);
     if(startup && job->config.startup_exposure_seconds>0 &&
-       dw_camera_plan_exposure(job->config.camera,job->config.startup_exposure_seconds,&plans[2]))
+       dw_camera_job_plan(&job->config,job->config.startup_exposure_seconds,job->gain,plans))
         return DW_JOB_INVALID;
     int status=interrupted(job);
     for(unsigned i=0;i<3 && !status;++i) {
@@ -174,14 +183,12 @@ int dw_camera_job_start(dw_camera_job *job,uint64_t token,double requested,int32
         pthread_mutex_unlock(&job->mutex);return DW_JOB_BUSY;
     }
     dw_camera_control_plan plans[3];
-    if(dw_camera_plan_sensor_manual(job->config.camera,1,&plans[0]) ||
-       dw_camera_plan_gain(job->config.camera,gain,&plans[1]) ||
-       dw_camera_plan_exposure(job->config.camera,requested,&plans[2])) {
+    if(dw_camera_job_plan(&job->config,requested,gain,plans)) {
         pthread_mutex_unlock(&job->mutex);return DW_JOB_INVALID;
     }
     uint64_t now=milliseconds(job);
     if(now==UINT64_MAX || now>=UINT64_MAX-deadline_ms) {pthread_mutex_unlock(&job->mutex);return DW_JOB_INVALID;}
-    memcpy(job->plans,plans,sizeof(plans));job->token=token;job->requested=requested;
+    memcpy(job->plans,plans,sizeof(plans));job->token=token;job->requested=requested;job->gain=gain;
     job->deadline=now+deadline_ms;job->hook_status=job->hook_provider=0;
     atomic_store_explicit(&job->cancelled,0,memory_order_release);
     int error=pthread_create(&job->thread,NULL,worker,job);

@@ -112,12 +112,26 @@ static int temperature(void *context,double *celsius) {
      * This is not a separate image-sensor thermometer or cooler setpoint. */
     return dw_temperature_read_millicelsius("/sys/class/thermal/thermal_zone0/temp",celsius);
 }
-/* Mini's OS02K10 uses the recovered wide arithmetic at address 0x21,
- * rather than the legacy profile's 0x36. Addressed messages leave the kernel
- * driver's binding intact; the sensor manual-mode gate excludes auto writes. */
-static int wide_open(void *context,const char *path,unsigned legacy_address) {
+static int wide_plan(void *context,double seconds,int gain,dw_camera_control_plan plans[3]) {
     (void)context;
-    if(strcmp(path,"/dev/i2c-1") || legacy_address!=0x36) {errno=EINVAL;return -1;}
+    if(gain<0 || gain>2500 || dw_camera_plan_sensor_manual(1,1,&plans[0]) ||
+       dw_camera_plan_gain(1,gain,&plans[1]) || dw_camera_plan_exposure(1,seconds,&plans[2]))return -1;
+    plans[1].i2c_address=plans[2].i2c_address=0x21;
+    /* Mini 1.1.4.19's OS02K10 driver floors the low-gain digital code at 530,
+     * unlike the older wide profile's 20. Preserve its analog/digital mapping. */
+    if(gain<=70) {
+        unsigned digital=(unsigned)(gain*1024/70);if(digital<530)digital=530;
+        plans[1].registers[2].value=(uint8_t)(digital>>10);
+        plans[1].registers[3].value=(uint8_t)(digital>>2);
+        plans[1].registers[4].value=(uint8_t)((digital&3)<<6);
+    }
+    return 0;
+}
+/* Addressed messages leave the kernel driver's binding intact; the sensor
+ * manual-mode gate excludes automatic register writes during capture. */
+static int wide_open(void *context,const char *path,unsigned address) {
+    (void)context;
+    if(strcmp(path,"/dev/i2c-1") || address!=0x21) {errno=EINVAL;return -1;}
     return open(path,O_RDWR|O_CLOEXEC);
 }
 static int wide_write(void *context,int fd,uint16_t reg,uint8_t value) {
@@ -185,11 +199,12 @@ static dw_mini_camera *create_camera(dw_controller *controller,unsigned sensor,
             .raw_ops=dw_camera_raw_linux_ops(),.control_ops=dw_camera_linux_control_ops()}};
     config.job.control_ops.context=camera;
     if(sensor) {
-        config.capabilities.gain_min=71;config.capabilities.gain_max=2500;
+        config.capabilities.gain_min=0;config.capabilities.gain_max=2500;
         strcpy(config.capabilities.sensor_name,"OS02K10");
         config.capabilities.exposure_min=.000014;config.capabilities.exposure_max=30;
         config.capabilities.bayer_offset_x=config.capabilities.bayer_offset_y=1;
         config.job.camera=1;config.job.profile.path=camera->path;config.job.profile.bggr=1;
+        config.job.plan_controls=wide_plan;
         config.job.control_ops.open_i2c=wide_open;config.job.control_ops.write_i2c=wide_write;
     }
     config.job.raw_ops.context=camera;config.job.raw_ops.prepare=prepare;

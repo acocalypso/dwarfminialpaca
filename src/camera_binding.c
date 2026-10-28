@@ -52,11 +52,9 @@ dw_camera_binding *dw_camera_binding_create(dw_controller *controller,const dw_c
        !config->deadline_ms || config->deadline_ms>3600000 ||
        config->capabilities.width!=config->job.profile.width ||
        config->capabilities.height!=config->job.profile.height) {errno=EINVAL;return NULL;}
-    dw_camera_control_plan plan;
-    if(dw_camera_plan_exposure(config->job.camera,config->capabilities.exposure_min,&plan) ||
-       dw_camera_plan_exposure(config->job.camera,config->capabilities.exposure_max,&plan) ||
-       dw_camera_plan_gain(config->job.camera,config->capabilities.gain_min,&plan) ||
-       dw_camera_plan_gain(config->job.camera,config->capabilities.gain_max,&plan)) {errno=EINVAL;return NULL;}
+    dw_camera_control_plan plans[3];
+    if(dw_camera_job_plan(&config->job,config->capabilities.exposure_min,config->capabilities.gain_min,plans) ||
+       dw_camera_job_plan(&config->job,config->capabilities.exposure_max,config->capabilities.gain_max,plans)) {errno=EINVAL;return NULL;}
     dw_camera_binding *binding=calloc(1,sizeof(*binding));if(!binding) return NULL;
     binding->controller=controller;binding->config=*config;
     strcpy(binding->path,config->job.profile.path);binding->config.job.profile.path=binding->path;
