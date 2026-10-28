@@ -37,6 +37,11 @@ bundle enables both cameras; rediscover Alpaca devices in NINA to select camera
 number 1. The tele camera's existing name, device number and UniqueID stay the
 same, so saved imaging profiles continue to identify it.
 
+Each wide exposure currently starts a fresh RAW stream and adds roughly seven
+seconds of setup/drain time. A 30-second request completed in about 37 seconds
+on the tested Mini. This capture path is not yet a continuous, low-latency guide
+stream.
+
 ## Mount and time
 
 Manual control requires validated yaw/pitch bits in `--mini-mount-directions`.
