@@ -246,6 +246,10 @@ static dw_mini_camera *create_camera(dw_controller *controller,unsigned sensor,
         config.capabilities.exposure_min=.000014;config.capabilities.exposure_max=30;
         config.capabilities.bayer_offset_x=config.capabilities.bayer_offset_y=1;
         config.job.camera=1;config.job.profile.path=camera->path;config.job.profile.bggr=1;
+        /* EOF frames may have integrated before the final I2C writes despite
+         * a timestamp after the programming transaction began. Allow three
+         * 30-fps periods after readback, retaining the long-exposure fence. */
+        config.job.control_settle_ms=100;
         config.job.plan_controls=wide_plan;
         config.job.raw_ops.open=wide_raw_open;
         config.release=release_camera;

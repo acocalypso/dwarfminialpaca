@@ -33,6 +33,10 @@ typedef struct {
      * requested exposure and retain only a fresh monotonic timestamped frame
      * covering its integration interval. Zero preserves the fixed drain policy. */
     double startup_exposure_seconds;
+    /* Optional EOF guard after control readback, in addition to the integration
+     * fence. Allows queued/delayed sensor frames to drain at short exposures
+     * without discarding a fixed number of full-length target exposures. */
+    unsigned control_settle_ms;
     /* Progressive-frame providers may require strictly forward uint32 sequence
      * numbers across drained and retained frames. Gaps/wrap are valid; duplicate
      * or backwards/ambiguous half-range steps fail without publishing an image.

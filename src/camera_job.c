@@ -120,6 +120,8 @@ static void *worker(void *context) {
                 uint64_t now=milliseconds(job);
                 discard=stamp<(soe?completed_us:applied_us) ||
                     (soe?now==UINT64_MAX || now*1000<stamp+exposure_us:stamp<applied_us+exposure_us);
+                if(job->config.control_settle_ms && !soe &&
+                   stamp<completed_us+(uint64_t)job->config.control_settle_ms*1000)discard=1;
             }
         }
         if(!status && frame.image && job->config.observe_frame) {
@@ -161,7 +163,8 @@ static void *worker(void *context) {
     return NULL;
 }
 dw_camera_job *dw_camera_job_create(const dw_camera_job_config *config) {
-    if(!config || config->camera>1 || config->discard_frames>64 ||
+    if(!config || config->camera>1 || config->discard_frames>64 || config->control_settle_ms>1000 ||
+       (config->control_settle_ms && config->startup_exposure_seconds<=0) ||
        !isfinite(config->startup_exposure_seconds) || config->startup_exposure_seconds<0 ||
        (config->startup_exposure_seconds>0 && !config->discard_frames) || !config->profile.path ||
        !config->profile.width || !config->profile.height ||
