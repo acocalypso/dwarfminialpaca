@@ -1,363 +1,145 @@
 # DWARF Mini Alpaca
 
-Native ASCOM Alpaca for DWARF Mini, with a browser interface to switch between
-the original DWARFLAB application and the Alpaca runtime.
+Native ASCOM Alpaca for the DWARF Mini smart telescope, so astronomy software
+such as **NINA** can use its cameras, mount, filters and focuser directly. A
+small web page on the telescope switches between the original DWARFLAB app and
+Alpaca mode.
 
-The runtime provides telephoto and wide-angle cameras, telescope, filter-wheel and focuser devices
-through the existing Mini Linux hardware interfaces. The independent mode
-controller transfers hardware ownership between stock Bilbo and Alpaca while
-keeping the browser service available.
+An additive package installs through the telescope's own firmware-update path.
+The stock DWARFLAB software (`bilbo`) stays installed and is the default at
+every boot, and exactly one of the two programs controls the hardware at any
+time. Sibling project: DWARF 3 Alpaca (same approach and layout).
 
-## Ready-made kits
+> **Independent project, no warranty.** Not affiliated with or endorsed by
+> DWARFLAB. Installing it uses an unofficial package. Read the
+> [installation guide](docs/INSTALL.md) before uploading, and keep the removal
+> package at hand.
 
-Each version tag is built by GitHub Actions (`.github/workflows/release.yml`)
-following exactly the steps below, and published on the repository's
-**Releases** page as `dwarf-mini-alpaca-kit-<version>.zip` (plus a
-`-focuser-readonly` variant). Download one, extract it and continue with
-[the installation guide](docs/STOCK_INSTALL.md#install). Build it yourself
-only if you prefer to, or to change options.
+## What works
 
-## Create the flashable ZIP: step by step
+| Alpaca device | Status |
+| --- | --- |
+| Camera 0: telephoto IMX662 | **Works.** RAW exposures, ImageBytes/JSON transfer, Bayer metadata, CPU temperature as sensor temperature. |
+| Camera 1: wide angle | Available as a second Alpaca camera. |
+| Telescope (mount) | **Manual control works in NINA** (directions checked on the device). Pointing sync, Alt/Az and EQ coordinate slews, tracking and pulse guiding (on-sky accuracy and EQ/TPPA not yet verified). |
+| Filter wheel | Works (GPIO filter selection; optical Dark/Astro response checked). |
+| Focuser | Absolute focuser with motor position feedback in the standard kit; read-only in the `-focuser-readonly` kit. |
 
-This walkthrough creates **`mini-alpaca-install.zip`**, the add-on package for
-the Mini's existing firmware updater. It also creates a removal ZIP so you can
-restore the original startup. Building the package does not connect to or change
-your Mini.
+The setup page shows the current mode, switches between **DWARFLAB app** and
+**Enable Alpaca**, and can scan and join Wi-Fi networks. Details:
+[docs/ALPACA.md](docs/ALPACA.md), open work: [docs/BACKLOG.md](docs/BACKLOG.md).
 
-The stock installer supports **DWARF Mini firmware 1.1.4.19 only**. Check the
-firmware version in the DWARFLAB app first. Do not substitute a DWARF II/3 package,
-another Mini firmware version, or a Luckfox operating-system image. The compiler
-download below comes from Luckfox; its firmware images are not used.
+## Requirements
 
-You need an Internet connection, an Intel/AMD 64-bit computer and about **5 GB
-of free disk space**. The following route uses Windows 11 or a Windows 10 system
-that supports WSL 2, with Ubuntu 24.04. On an existing x86-64 Ubuntu installation,
-skip step 1. This particular compiler runs on x86-64 Linux; these commands do not
-cover Apple Silicon or Windows on ARM.
+- A DWARF Mini on official firmware **1.1.4.19** (check in the DWARFLAB app).
+  Do not use this on another firmware version, a DWARF II or a DWARF 3.
+- To install: a computer with **Python 3.10+** on the same network as the Mini.
+- To build it yourself (optional): Linux or WSL (x86-64); see [docs/BUILD.md](docs/BUILD.md).
 
-### 1. Install Ubuntu on Windows
+## Get the update kit
 
-WSL lets you run Linux build tools on Windows. You only do this once.
+**Ready-made:** download `dwarf-mini-alpaca-kit-<version>.zip` from the
+repository's **Releases** page and extract it. Use the
+`-focuser-readonly` kit for a Mini whose focuser must not be driven. The folder
+contains the install and remove ZIPs, the upload helper (`stock_update.py`),
+`INSTALL.md`, checksums and the corresponding source. Releases are built by
+GitHub Actions (`.github/workflows/release.yml`) from a version tag.
 
-1. Open the Windows Start menu and search for **PowerShell**.
-2. Right-click it, choose **Run as administrator**, and run:
+**Or build it yourself:** follow [docs/BUILD.md](docs/BUILD.md) (step-by-step,
+including Windows/WSL setup and the pinned compiler). Building never contacts
+the telescope.
 
-   ```powershell
-   wsl --install -d Ubuntu-24.04
+## Install
+
+Short version; the [installation guide](docs/INSTALL.md) explains the version
+ledger and every check.
+
+1. Mini on official 1.1.4.19, battery charged, DWARFLAB app and astronomy
+   clients disconnected.
+2. From inside the extracted kit folder, check what would be sent (nothing is
+   uploaded without `--execute`):
+
+   ```sh
+   python3 stock_update.py upload --kit . --host <MINI-IP> \
+       --current-version 1.1.4.19 --new-version 1.1.4.20
    ```
 
-3. Restart Windows if requested. Open **Ubuntu 24.04** from the Start menu.
-4. Complete Ubuntu's first-time setup and choose a Linux username and password.
-   They can differ from your Windows login. Password characters are not displayed
-   while you type; that is normal.
+3. Upload for real by adding `--execute`. `1.1.4.20` is only a transport number
+   for the updater; the next boot puts the version back to 1.1.4.19.
+4. Wait until the update has finished, then **power-cycle** the Mini. Never use
+   a Linux `reboot`.
+5. Open `http://<MINI-IP>:11112`. It should show **DWARFLAB app** as the
+   operating mode.
 
-If installation is unavailable or reports a virtualization error, follow
-[Microsoft's WSL installation instructions](https://learn.microsoft.com/en-us/windows/wsl/install)
-and [Ubuntu's WSL guide](https://ubuntu.com/wsl/docs/stable/howto/install-ubuntu-wsl2/).
+## Use with NINA
 
-**Run every remaining command in the Ubuntu terminal**, not in PowerShell.
-Copy one command block at a time and wait for it to finish. Lines ending in `\`
-continue onto the next line; copy the entire block. Stop if a command reports
-an error and consult the troubleshooting table below.
+1. On the setup page, confirm the telescope is idle and choose **Enable
+   Alpaca**. Wait until it reports Alpaca / ready. (The DWARFLAB app cannot
+   connect in this mode.)
+2. In NINA, choose the Alpaca camera, mount, filter wheel and focuser of the
+   Mini (discovery, or manually `<MINI-IP>` port `11111`). Connect.
+3. Mount: check directions with short manual moves first. For coordinates,
+   set site/time and plate-solve with **Sync** enabled; for EQ, set the mount up
+   physically and pick the pole on the setup page while in stock mode.
+4. When done, disconnect in NINA and choose **Use DWARFLAB app** (or power-cycle:
+   the Mini always starts in DWARFLAB mode).
 
-### 2. Install the build programs
+## Remove
 
-In Ubuntu, run:
-
-```bash
-sudo apt update
-sudo apt install -y build-essential git python3 curl ca-certificates file binutils zlib1g
-uname -m
-python3 --version
-```
-
-Enter your **Linux password** when `sudo` asks. The last two commands should show
-`x86_64` and Python 3.10 or newer. Ubuntu 24.04 supplies a suitable Python version.
-There are no Python packages to install with `pip` for this build.
-
-### 3. Put the project source in Ubuntu
-
-Keep the build inside Ubuntu's home directory. Choose **one** way to obtain the
-project source; repository access or a source archive from the maintainer is
-required.
-
-**If you have repository access**, run:
-
-```bash
-mkdir -p ~/dwarf-mini-build
-cd ~/dwarf-mini-build
-git clone https://github.com/acocalypso/dwarfminialpaca.git
-cd dwarfminialpaca
-```
-
-For a private repository, authenticate using your organization's approved GitHub
-method. An access error is not a build failure; request access or use the archive
-route below. Do not put access tokens in the commands or source files.
-
-**If you received a source ZIP**, extract it in Windows and rename the extracted
-project folder to `dwarfminialpaca`. In Ubuntu, run:
-
-```bash
-mkdir -p ~/dwarf-mini-build
-cd ~/dwarf-mini-build
-explorer.exe .
-```
-
-Windows File Explorer opens the Linux build directory. Copy the extracted
-`dwarfminialpaca` folder into that window, then return to Ubuntu and run:
-
-```bash
-cd ~/dwarf-mini-build/dwarfminialpaca
-```
-
-With either route, check that you are in the right folder:
-
-```bash
-ls README.md Makefile tools/stock_update.py
-```
-
-All three names must be listed. If they are missing, open the folder containing
-those files rather than an outer ZIP-extraction folder. On native Linux, copy
-the source folder into `~/dwarf-mini-build` using your usual file manager.
-
-### 4. Download the exact compiler
-
-The Mini needs a special ARM/uClibc compiler. A normal `make` with Ubuntu's
-default compiler creates desktop executables, which cannot be put in this kit.
-
-Copy this complete block into Ubuntu. It downloads only the relevant part of
-the [Luckfox SDK repository](https://github.com/LuckfoxTECH/luckfox-pico), then
-selects the pinned revision used for the validated compiler:
-
-```bash
-git clone --depth 1 --filter=blob:none --no-checkout \
-  https://github.com/LuckfoxTECH/luckfox-pico.git \
-  ~/dwarf-mini-build/luckfox-pico
-git -C ~/dwarf-mini-build/luckfox-pico sparse-checkout init --cone
-git -C ~/dwarf-mini-build/luckfox-pico sparse-checkout set \
-  tools/linux/toolchain/arm-rockchip830-linux-uclibcgnueabihf
-git -C ~/dwarf-mini-build/luckfox-pico fetch --depth 1 origin \
-  824b817f889c2cbff1d48fcdb18ab494a68f69d1
-git -C ~/dwarf-mini-build/luckfox-pico checkout --detach FETCH_HEAD
-```
-
-This can take several minutes. A message about a **detached HEAD** is expected:
-it means the compiler files are pinned to that revision. You do not need to run
-Luckfox's `build.sh` or its environment-installation script.
-
-Check the downloaded compiler subtree:
-
-```bash
-git -C ~/dwarf-mini-build/luckfox-pico rev-parse \
-  HEAD:tools/linux/toolchain/arm-rockchip830-linux-uclibcgnueabihf
-```
-
-Expected result:
-
-```text
-c3fe8cde3c2b3d1322aa620046c89d629bc2b88a
-```
-
-Set the compiler location for this Ubuntu terminal, then check its version:
-
-```bash
-export CROSS_COMPILE="$HOME/dwarf-mini-build/luckfox-pico/tools/linux/toolchain/arm-rockchip830-linux-uclibcgnueabihf/bin/arm-rockchip830-linux-uclibcgnueabihf-"
-"${CROSS_COMPILE}gcc" --version
-```
-
-The first line should identify **crosstool-NG 1.24.0 / GCC 8.3.0**. Repeat these
-last two commands if you open a new Ubuntu terminal before rebuilding.
-
-### 5. Compile the Mini executables
-
-```bash
-cd ~/dwarf-mini-build/dwarfminialpaca
-sh tools/build-uclibc.sh
-ls -lh build/uclibc/bilbo build/uclibc/dwarf-wifi-setup build/uclibc/dwarf-mini-motor-probe
-file build/uclibc/bilbo
-readelf -l build/uclibc/bilbo | sed -n '/Requesting program interpreter/p'
-```
-
-Compilation prints compiler commands. Wait until the normal terminal prompt
-returns without errors. The three listed executables must exist. `file` must
-identify an **ELF 32-bit ARM** executable, and the final command must show:
-
-```text
-[Requesting program interpreter: /lib/ld-uClibc.so.0]
-```
-
-Do not try to launch `bilbo` directly on your PC: it is compiled for the Mini.
-Use the uClibc files in `build/uclibc`, not the host or static-musl builds.
-
-### 6. Download and check the original Mini firmware
-
-The package builder needs the **unmodified official 1.1.4.19 ZIP**. It checks the
-original startup, application and updater, and includes the original archive
-for update-cache restoration. Keep it zipped; do not extract or repack it.
-
-```bash
-mkdir -p artifacts/vendor
-curl --fail --location \
-  --output artifacts/vendor/dwarf_mini_upgrade_firmware_v1.1.4.19.zip \
-  https://global.dwarflabapp.com/dwarf-prod/system/fireware/version/4/dwarf_mini_upgrade_firmware_v1.1.4.19.zip
-printf '%s  %s\n' \
-  40aed1496de64cfef08950ff769e70d1901d4b1683b51bcab1bf90184bddfb05 \
-  artifacts/vendor/dwarf_mini_upgrade_firmware_v1.1.4.19.zip | sha256sum --check
-```
-
-The final line must end in **`OK`**. If the download URL stops working, obtain
-that exact version from [DWARFLAB's firmware download page](https://www.dwarflab.com/gb/pages/dwarflab-app-firmware-download)
-and place the ZIP at the same path. A newer firmware ZIP is not interchangeable.
-If the checksum fails, stop; do not edit the builder's expected hash to bypass it.
-
-### 7. Generate the install and removal ZIPs
-
-The following command creates a kit for a fully functional Mini, including
-physical focuser control. The output directory must not exist yet.
-
-```bash
-python3 tools/stock_update.py build \
-  --official-archive artifacts/vendor/dwarf_mini_upgrade_firmware_v1.1.4.19.zip \
-  --binary-directory build/uclibc \
-  --output artifacts/mini-stock-kit \
-  --directions 0,0 --mount-mode altaz --focuser-motion
-```
-
-The command prints a JSON package summary when successful.
-
-`--directions 0,0` is the direction profile used for the validated Mini setup;
-it does not establish an arbitrary unit's mechanical or optical calibration.
-`--mount-mode altaz` selects a level-base default. The browser also offers EQ
-north/south for a physically prepared mount. Check direction with short manual
-movements before attempting a large slew; see [mount requirements](docs/ALPACA.md).
-
-These ordinary builds do not install Telnet or change login credentials. The
-optional `--usb-telnet` flag is for explicit troubleshooting builds and enables
-an **unauthenticated root shell on the USB address**. Leave it out for the normal
-kit; see [USB Telnet support](docs/STOCK_INSTALL.md#optional-usb-telnet-support).
-
-### 8. Check the finished kit
-
-```bash
-cd ~/dwarf-mini-build/dwarfminialpaca/artifacts/mini-stock-kit
-sha256sum --check SHA256SUMS
-python3 -m zipfile -t mini-alpaca-install.zip
-python3 -m zipfile -t mini-alpaca-remove.zip
-ls -lh mini-alpaca-install.zip mini-alpaca-remove.zip
-```
-
-Every checksum line must end in `OK`; both ZIP checks must report `Done testing`
-without an error. Keep the whole kit folder, not just the installation ZIP:
-
-| File | What it is for |
-| --- | --- |
-| **`mini-alpaca-install.zip`** | The flashable add-on ZIP used by the stock updater. |
-| **`mini-alpaca-remove.zip`** | Restores the original startup through the stock updater. |
-| `stock_update.py`, `mini_mode.py` | Upload helpers; keep them together. |
-| `INSTALL.md` | Installation, mode switching and removal instructions. |
-| `package.json`, `SHA256SUMS` | Package settings, file manifests and checksums. |
-| `source.tar.gz`, `LICENSE`, `VENDOR_FIRMWARE.txt` | Source and licensing information supplied with the kit. |
-
-`source.tar.gz`, the project-download ZIP and the original vendor firmware ZIP
-are **not** the add-on installation ZIP. Do not unpack, edit or re-zip the finished
-install/removal packages: their file layout and checksums are significant.
-The generated `hardware_installation_verified: false` value is normal: creating
-a package does not prove that it has been installed and tested on a Mini.
-
-### 9. Copy the kit to Windows
-
-While still in the kit folder, run:
-
-```bash
-explorer.exe .
-```
-
-Copy the entire `mini-stock-kit` folder to a convenient Windows location, such
-as Documents. Keep the removal ZIP with it. On native Linux, open or copy
-`~/dwarf-mini-build/dwarfminialpaca/artifacts/mini-stock-kit` with your file manager.
-
-**The package is now ready. Nothing has been uploaded to your Mini.** Follow
-[the installation and removal guide](docs/STOCK_INSTALL.md#install) for the next
-step. This is an updater package, not an SD-card image or a USB disk image.
-The supported upload helper uses the stock HTTP updater; copying the ZIP to a
-USB drive or selecting an unrelated board-flashing tool will not install it.
-
-The installer uses **1.1.4.19 → 1.1.4.20** as an updater transport transition;
-1.1.4.20 is not claimed to be a new official firmware release. The next boot
-restores the pinned official 1.1.4.19 version ledger. Read the guide's
-[version-ledger explanation](docs/STOCK_INSTALL.md#version-ledger-read-before-uploading)
-before uploading, and do not guess a higher version to retry an interrupted
-installation. Stock remains the default operating mode after installation.
-
-### Rebuild later or troubleshoot
-
-To rebuild in a new Ubuntu session, open the project folder, repeat the
-`export CROSS_COMPILE=...` command from step 4, and run step 5. Then repeat step 7
-with a **new output name**, for example `--output artifacts/mini-stock-kit-2`.
-Use that new name in steps 8–9 as well. Keep the original official ZIP; it can be
-reused. Do not build from an old generated `source.tar.gz` unless you intend to
-rebuild that older source version.
-
-| Message or symptom | What to do |
-| --- | --- |
-| `destination path ... already exists` | That source/compiler folder already exists. Reuse a verified existing folder, or choose a fresh build directory and use it consistently. Do not clone into an unrelated existing folder. |
-| `README.md` or `Makefile` not found | Run `cd ~/dwarf-mini-build/dwarfminialpaca` and check step 3. |
-| `arm-rockchip...gcc: not found` | Repeat the compiler export in step 4, then check its version. |
-| Compiler file exists but reports `No such file or directory` or `Exec format error` | Check `uname -m` is `x86_64`, that you are in Ubuntu rather than PowerShell, and that step 2 completed. |
-| `Expected ARM32 little-endian ELF` or `Use the uClibc build` | Repeat step 5 with the pinned compiler and pass `--binary-directory build/uclibc`. |
-| `Expected pinned official Mini 1.1.4.19 ZIP` | Repeat step 6 and check its checksum. Do not use the project source ZIP or another firmware version. |
-| `Output directory must not exist` | Choose a new output name, such as `artifacts/mini-stock-kit-2`, and use it for the remaining steps. |
-| ZIP/checksum verification fails | Do not upload. Build a fresh kit and check the original download. |
-| Upload times out | Do not immediately upload again or change the version number. Follow the installation guide to inspect the Mini's state. |
-
-## Developer build reference
-
-Requires Linux/POSIX, a C11 compiler, Make and Python 3.10 or later.
+Return to DWARFLAB mode, then upload the removal package from the same kit and
+power-cycle:
 
 ```sh
-make
-./build/dwarf-mini-alpaca --simulate --bind 127.0.0.1
+python3 stock_update.py upload --kit . --action remove --host <MINI-IP> \
+    --current-version 1.1.4.19 --new-version 1.1.4.20 --execute
 ```
 
-Alpaca uses HTTP **11111** and discovery UDP **32227**. Management uses HTTP
-**11112**. Real devices require explicit provider flags and the matching ARM build:
+The original startup and version entry are restored; inert add-on files stay
+on storage. See [docs/INSTALL.md](docs/INSTALL.md#return-to-stock--remove-the-add-on).
 
-```sh
-CROSS_COMPILE=/path/to/arm-rockchip830-linux-uclibcgnueabihf- sh tools/build-uclibc.sh
-```
+## If something goes wrong
 
-Outputs include `dwarf-mini-alpaca`, its compatible deployment basename `bilbo`,
-`dwarf-wifi-setup` and the read-only `dwarf-mini-motor-probe`. See
-[building](docs/BUILD.md) and [deployment](docs/DEPLOYMENT.md).
+- **Stock is the default:** if an add-on file fails its check at boot, the Mini
+  starts the official application as if nothing was installed. A power cycle
+  always returns it to DWARFLAB mode.
+- **Upload timed out:** do not upload again or change the version number;
+  follow the [installation guide](docs/INSTALL.md) to check the Mini's state.
+- **Mode switch or network problems:** see
+  [network handoff diagnosis](docs/INSTALL.md#network-handoff-diagnosis).
+- **Support build:** a kit built with `--usb-telnet` adds an unauthenticated
+  root shell on the USB address only; see
+  [USB Telnet support](docs/INSTALL.md#optional-usb-telnet-support).
 
-## Operation
+## Documentation
 
-With the controller running, open [USB management](http://10.10.10.1:11112/) or
-[hotspot management](http://192.168.88.1:11112/). Finish captures/movement and
-disconnect the current client before selecting **Enable Alpaca** or
-**Use DWARFLAB app**. Wireless clients may need to reconnect during handoff.
+| Document | Contents |
+| --- | --- |
+| [docs/INSTALL.md](docs/INSTALL.md) | Installation, version ledger, removal, recovery (shipped in the kit as `INSTALL.md`) |
+| [docs/BUILD.md](docs/BUILD.md) | Building the kit step by step, and build reference |
+| [docs/ALPACA.md](docs/ALPACA.md) | Alpaca device behaviour: camera, mount, filters, focuser, time/site |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Runtime and mode-controller design |
+| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Maintenance deployment on development units |
+| [docs/BACKLOG.md](docs/BACKLOG.md) | Remaining work |
 
-In Alpaca mode, connect NINA or another client to the Mini on port 11111. The same
-page can scan Wi-Fi networks and join a router or mobile hotspot.
+## Developer quick reference
 
-- IMX662 tele RAW camera, ImageBytes/JSON transfers and CPU temperature.
-- Mount manual control, pointing sync, coordinate slews, tracking and pulse guiding.
-- Asynchronous GPIO filter selection; reported position represents command history.
-- Native absolute focuser with motor position feedback.
-- Client-supplied UTC/location, persistent site settings and optional application UTC sync.
+| Command | Output |
+| --- | --- |
+| `make && ./build/dwarf-mini-alpaca --simulate --bind 127.0.0.1` | host build, simulated devices |
+| `CROSS_COMPILE=…/arm-rockchip830-linux-uclibcgnueabihf- sh tools/build-uclibc.sh` | `build/uclibc/` device binaries |
+| `python3 tools/stock_update.py build …` | the update kit (see `--help`, [docs/BUILD.md](docs/BUILD.md)) |
 
-See [Alpaca behavior](docs/ALPACA.md) and [architecture](docs/ARCHITECTURE.md).
-The stock installer targets official Mini firmware **1.1.4.19**; maintenance
-deployment also supports **1.1.4.4** with existing pinned SSH/recovery access.
-Stock-default startup and mode handoffs have been validated. On-sky accuracy
-and complete ASCOM conformance are not established.
+Ports: Alpaca HTTP **11111**, discovery UDP **32227**, setup page HTTP **11112**.
+Layout: `src/` runtime, `include/`, `web/` setup page, `tools/deployment/`
+on-device scripts (mode controller, network owner), `tools/` build and upload
+tools.
 
-For an experimental stock-device installation package requiring no Telnet, see
-[stock Mini 1.1.4.19 installation](docs/STOCK_INSTALL.md). Its version-ledger and
-rollback limitations must be reviewed before uploading.
+## Licensing
 
-## Source and license
-
-GPL-3.0-or-later; see [LICENSE](LICENSE) and [NOTICE](NOTICE). Extracted from
-[DWARF Mini open firmware](https://github.com/acocalypso/dwarfcustomfirmware).
-This repository is the maintained source for Alpaca and its mode controller.
+GPL-3.0-or-later. See [LICENSE](LICENSE) and [NOTICE](NOTICE). Extracted from
+[DWARF Mini open firmware](https://github.com/acocalypso/dwarfcustomfirmware);
+this repository is the maintained source for Alpaca and its mode controller.
+The kit carries the unmodified official DWARFLAB firmware ZIP (needed to
+restore the vendor update cache); it keeps its own manufacturer and
+third-party licenses and is not covered by this project's license. DWARFLAB and
+DWARF identify compatible hardware and the official application.

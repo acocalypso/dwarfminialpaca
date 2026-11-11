@@ -160,7 +160,7 @@ shell or independently validated stock-device recovery procedure.
 ## Build a kit from source
 
 New to firmware builds? Start with the
-[beginner walkthrough in the README](../README.md#create-the-flashable-zip-step-by-step).
+[step-by-step build guide](BUILD.md#create-the-flashable-zip-step-by-step).
 It covers every prerequisite and the complete package-generation process.
 
 Build the three uClibc executables as described in [BUILD.md](BUILD.md), then:

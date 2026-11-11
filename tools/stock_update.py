@@ -224,7 +224,7 @@ exec sh /userdata/run.sh
             tar.add(ROOT/n,arcname='dwarfminialpaca/'+n,filter=clean)
     shutil.copy2(ROOT/'LICENSE',output/'LICENSE')
     (output/'VENDOR_FIRMWARE.txt').write_text('The nested stock-firmware.zip is the unmodified DWARFLAB Mini 1.1.4.19 firmware.\nIt retains the manufacturer and third-party licenses; it is not licensed by this project.\nSource URL: https://global.dwarflabapp.com/dwarf-prod/system/fireware/version/4/dwarf_mini_upgrade_firmware_v1.1.4.19.zip\nSHA256: '+OFFICIAL_SHA256+'\n',newline='\n')
-    shutil.copy2(ROOT/'docs/STOCK_INSTALL.md',output/'INSTALL.md')
+    shutil.copy2(ROOT/'docs/INSTALL.md',output/'INSTALL.md')
     for n in ('stock_update.py','mini_mode.py'):shutil.copy2(ROOT/'tools'/n,output/n)
     # Rendering intermediates are private build inputs, not release contents.
     source.unlink()

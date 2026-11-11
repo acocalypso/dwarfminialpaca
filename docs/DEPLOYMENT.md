@@ -45,7 +45,7 @@ python3 tools/mini_mode.py stage-candidate \
 For a 1.1.4.19 unit, add `--baseline 1.1.4.19` to both `stage-candidate` and
 `render`. This selects its verified official Bilbo hash rather than accepting
 arbitrary firmware bytes. Baseline recognition does not establish native motor
-or focuser compatibility; see [stock-install limits](STOCK_INSTALL.md).
+or focuser compatibility; see [stock-install limits](INSTALL.md).
 
 The command refuses existing directories and verifies bytes through pinned-SSH
 readback. Record its candidate MD5. It does not start the application.
