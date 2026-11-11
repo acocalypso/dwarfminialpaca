@@ -83,7 +83,8 @@ dw_time_sync *dw_time_sync_start(dw_controller *controller,const dw_time_sync_co
 int dw_time_sync_stop(dw_time_sync *job) {
     if(!job)return 0;
     atomic_store(&job->stopped,1);
-    char wake=1;(void)write(job->wake[1],&wake,1);
+    /* Best-effort wake-up: a full pipe already holds a pending wake byte. */
+    char wake=1;if(write(job->wake[1],&wake,1)<0) {/* nothing more to do */}
     int error=pthread_join(job->worker,NULL);
     if(error) {errno=error;return -1;}
     close(job->wake[0]);close(job->wake[1]);free(job);return 0;
