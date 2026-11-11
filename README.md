@@ -8,6 +8,15 @@ through the existing Mini Linux hardware interfaces. The independent mode
 controller transfers hardware ownership between stock Bilbo and Alpaca while
 keeping the browser service available.
 
+## Ready-made kits
+
+Each version tag is built by GitHub Actions (`.github/workflows/release.yml`)
+following exactly the steps below, and published on the repository's
+**Releases** page as `dwarf-mini-alpaca-kit-<version>.zip` (plus a
+`-focuser-readonly` variant). Download one, extract it and continue with
+[the installation guide](docs/STOCK_INSTALL.md#install). Build it yourself
+only if you prefer to, or to change options.
+
 ## Create the flashable ZIP: step by step
 
 This walkthrough creates **`mini-alpaca-install.zip`**, the add-on package for

@@ -1,0 +1,132 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Builds the DWARF Mini Alpaca update kit (flashable install/remove ZIPs) and,
+# for a version tag, publishes it as a GitHub release.
+#
+#   git tag v0.2.0 && git push origin v0.2.0     -> build + release v0.2.0
+#   Actions > Build and release > Run workflow   -> build only (artifact)
+#
+# Follows README "Create the flashable ZIP": pinned Luckfox uClibc compiler,
+# official DWARFLAB Mini 1.1.4.19 firmware checked against its SHA-256, then
+# tools/stock_update.py build. Two kits are produced: the README default with
+# physical focuser control, and one with the focuser read-only (for a Mini
+# whose focuser must not be driven).
+name: Build and release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  LUCKFOX_REVISION: 824b817f889c2cbff1d48fcdb18ab494a68f69d1
+  TOOLCHAIN_TREE: c3fe8cde3c2b3d1322aa620046c89d629bc2b88a
+  TOOLCHAIN_PATH: tools/linux/toolchain/arm-rockchip830-linux-uclibcgnueabihf
+  FIRMWARE_URL: https://global.dwarflabapp.com/dwarf-prod/system/fireware/version/4/dwarf_mini_upgrade_firmware_v1.1.4.19.zip
+  FIRMWARE_SHA256: 40aed1496de64cfef08950ff769e70d1901d4b1683b51bcab1bf90184bddfb05
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build programs
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends file binutils zlib1g zip
+
+      - name: Pinned uClibc compiler (Luckfox SDK subtree)
+        run: |
+          sdk="$RUNNER_TEMP/luckfox-pico"
+          git clone --depth 1 --filter=blob:none --no-checkout https://github.com/LuckfoxTECH/luckfox-pico.git "$sdk"
+          git -C "$sdk" sparse-checkout init --cone
+          git -C "$sdk" sparse-checkout set "$TOOLCHAIN_PATH"
+          git -C "$sdk" fetch --depth 1 origin "$LUCKFOX_REVISION"
+          git -C "$sdk" checkout --detach FETCH_HEAD
+          tree=$(git -C "$sdk" rev-parse "HEAD:$TOOLCHAIN_PATH")
+          [ "$tree" = "$TOOLCHAIN_TREE" ] || { echo "compiler tree $tree != $TOOLCHAIN_TREE"; exit 1; }
+          echo "CROSS_COMPILE=$sdk/$TOOLCHAIN_PATH/bin/arm-rockchip830-linux-uclibcgnueabihf-" >> "$GITHUB_ENV"
+
+      - name: Compile the Mini executables
+        run: |
+          "${CROSS_COMPILE}gcc" --version | head -1
+          sh tools/build-uclibc.sh
+          file build/uclibc/bilbo | grep -q 'ELF 32-bit LSB.*ARM'
+          readelf -l build/uclibc/bilbo | grep -q 'Requesting program interpreter: /lib/ld-uClibc.so.0'
+          ls -l build/uclibc
+
+      - name: Official Mini 1.1.4.19 firmware
+        run: |
+          mkdir -p artifacts/vendor
+          curl --fail --location --retry 3 \
+            --output artifacts/vendor/dwarf_mini_upgrade_firmware_v1.1.4.19.zip "$FIRMWARE_URL"
+          printf '%s  %s\n' "$FIRMWARE_SHA256" artifacts/vendor/dwarf_mini_upgrade_firmware_v1.1.4.19.zip | sha256sum --check
+
+      - name: Generate the install and removal ZIPs
+        run: |
+          python3 tools/stock_update.py build \
+            --official-archive artifacts/vendor/dwarf_mini_upgrade_firmware_v1.1.4.19.zip \
+            --binary-directory build/uclibc --output artifacts/mini-stock-kit \
+            --directions 0,0 --mount-mode altaz --focuser-motion >/dev/null
+          python3 tools/stock_update.py build \
+            --official-archive artifacts/vendor/dwarf_mini_upgrade_firmware_v1.1.4.19.zip \
+            --binary-directory build/uclibc --output artifacts/mini-stock-kit-focuser-readonly \
+            --directions 0,0 --mount-mode altaz >/dev/null
+          for kit in artifacts/mini-stock-kit artifacts/mini-stock-kit-focuser-readonly; do
+            (cd "$kit" && sha256sum --check SHA256SUMS >/dev/null &&
+             python3 -m zipfile -t mini-alpaca-install.zip && python3 -m zipfile -t mini-alpaca-remove.zip)
+          done
+
+      - name: Package release assets
+        id: package
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then version="${GITHUB_REF_NAME}"; else version="dev-${GITHUB_SHA::7}"; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          mkdir -p dist
+          pack() {
+            name=$2; cp -r "$1" "dist/$name"
+            (cd dist && zip -qr "$name.zip" "$name" && rm -r "$name")
+          }
+          pack artifacts/mini-stock-kit "dwarf-mini-alpaca-kit-$version"
+          pack artifacts/mini-stock-kit-focuser-readonly "dwarf-mini-alpaca-kit-$version-focuser-readonly"
+          (cd dist && sha256sum *.zip > SHA256SUMS.txt)
+          ls -l dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dwarf-mini-alpaca-${{ steps.package.outputs.version }}
+          path: dist/
+          if-no-files-found: error
+
+      - name: Publish release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.package.outputs.version }}
+        run: |
+          cat > notes.md <<EOF
+          DWARF Mini Alpaca $VERSION for official DWARF Mini firmware **1.1.4.19** only.
+
+          - **\`dwarf-mini-alpaca-kit-$VERSION.zip\`**: standard kit (camera, mount,
+            filters, physical focuser control).
+          - \`dwarf-mini-alpaca-kit-$VERSION-focuser-readonly.zip\`: same, focuser
+            position only (for a Mini whose focuser must not be moved).
+
+          Extract one kit and follow its \`INSTALL.md\`. Check first (nothing is sent
+          without \`--execute\`):
+
+          \`\`\`sh
+          python3 stock_update.py upload --kit . --host <MINI-IP> \\
+              --current-version 1.1.4.19 --new-version 1.1.4.20
+          \`\`\`
+
+          Built from ${GITHUB_SHA} by GitHub Actions. Independent project, not affiliated
+          with DWARFLAB; no warranty.
+          EOF
+          gh release create "$VERSION" dist/* --title "DWARF Mini Alpaca $VERSION" --notes-file notes.md --verify-tag
