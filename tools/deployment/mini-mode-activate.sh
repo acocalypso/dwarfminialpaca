@@ -8,6 +8,7 @@ original_md5='@ORIGINAL_RUN_MD5@'
 selected_md5='@RUN_MD5@'
 root='/userdata'
 init='/etc/init.d/S18openmini-stop'
+manager_init='/etc/init.d/S20openmini-manager'
 control='/tmp/openmini-control'
 stock_md5='558770715b26a9112d73d8eff2154242'
 digest() { busybox md5sum "$1" | busybox awk '{print $1}'; }
@@ -36,6 +37,7 @@ if [ ! -d "$backup" ];then
     cp -p "$root/openmini/reboot.sh" "$backup.new/reboot.sh"
     cp -p "$root/nina-restore-stock.sh" "$backup.new/nina-restore-stock.sh"
     cp -p "$init" "$backup.new/S18openmini-stop"
+    [ ! -f "$manager_init" ] || cp -p "$manager_init" "$backup.new/S20openmini-manager"
     : >"$backup.new/complete"
     sync
     mv "$backup.new" "$backup"
@@ -53,6 +55,8 @@ install_hook "$root/nina-restore-stock.sh" restore.sh
 install_hook "$root/openmini/boot-stop" boot-stop
 install_hook "$init" boot-stop
 install_hook "$root/openmini/reboot.sh" reboot.sh
+[ ! -L "$manager_init" ] || exit 1
+install_hook "$manager_init" manager.sh
 sync
 cp -p "$directory/run.sh" "$root/run.sh.mode-new"
 [ "$(digest "$root/run.sh.mode-new")" = "$selected_md5" ]

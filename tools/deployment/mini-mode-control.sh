@@ -1,6 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Exactly one application owner; web service survives network handoffs.
+# Exactly one application owner. The browser belongs to the independent
+# management service (manager.sh), so it survives handoffs and this controller.
 set -u
 umask 077
 control='/tmp/openmini-control'
@@ -11,15 +12,16 @@ candidate='@CANDIDATE@'
 candidate_md5='@CANDIDATE_MD5@'
 mount_mode='@MOUNT_MODE@'
 mount_mode_available='@MOUNT_MODE_AVAILABLE@'
+# false on firmware whose native hardware access is not yet verified.
+alpaca_enabled='@ALPACA_ENABLED@'
 profile='/etc/profile.d/RkEnv.sh'
-web_port=11112
 proc='/proc'
 gpio='/sys/class/gpio'
 network="$persistent/network.sh"
 stock_network="$persistent/stock-network.sh"
 health="$persistent/mode-health.sh"
 guard="$persistent/dwarf-mini-motor-probe"
-web="$persistent/dwarf-wifi-setup"
+manager="$persistent/manager.sh"
 [ "$(id -u)" = 0 ] || exit 1
 stamp() { busybox awk '{print $22}' "$proc/$1/stat" 2>/dev/null; }
 alive() { [ -r "$proc/$1/stat" ] && [ "$(busybox awk '{print $3}' "$proc/$1/stat" 2>/dev/null)" != Z ]; }
@@ -73,7 +75,7 @@ chmod 700 "$control" || exit 1
 mkdir "$control/controller.lock" 2>/dev/null || { echo 'Mode control already owned';exit 1; }
 app_pid='';app_born='';app_exe='';actual=none
 readiness_pending=0;readiness_deadline=0;readiness_recover=0
-web_pid='';web_born='';network_pid='';network_born='';network_kind=none
+network_pid='';network_born='';network_kind=none
 controller_born=$(stamp $$)
 . "$profile"
 # Use local counters: nested lifecycle calls must not overwrite caller state.
@@ -214,6 +216,7 @@ restore_alpaca() {
 }
 transition() {
     local requested=$1 previous=$actual
+    if [ "$requested" = alpaca ] && [ "$alpaca_enabled" != true ];then failure identity_failed;return 0;fi
     if [ "$requested" = stock ];then
         [ ! -L "$stock" ] && [ "$(digest "$stock")" = "$stock_md5" ] || { failure identity_failed;return 0; }
     else
@@ -239,24 +242,12 @@ transition() {
         else failure start_failed;fi
     fi
 }
-start_web() {
-    "$web" "$control" "$web_port" >>"$persistent/mode-web.log" 2>&1 &
-    web_pid=$!;web_born=$(stamp "$web_pid")
-    record_started "$web_pid" "$web"
-}
 finish() {
     local result=0
     trap '' HUP INT TERM
     stop_app || result=1
     [ "$result" != 0 ] || idle_check || result=1
     [ "$result" != 0 ] || stop_network || result=1
-    if [ -n "$web_pid" ] && alive "$web_pid";then
-        if matches "$web_pid" "$web_born" "$web";then
-            kill -TERM "$web_pid" || result=1
-            if wait_gone "$web_pid" "$web_born" 50;then wait "$web_pid" 2>/dev/null || :
-            else result=1;fi
-        else result=1;fi
-    fi
     publish mode.state stopped
     if [ "$result" = 0 ];then
         if release_lock;then rm -f "$control/controller.pid" || result=1
@@ -276,13 +267,16 @@ for entry in "$proc"/[0-9]*/exe;do
         release_lock;exit 1;;
     esac
 done
-[ -x "$web" ] && [ -x "$guard" ] && start_web || { release_lock;exit 1; }
+[ -x "$guard" ] || { release_lock;exit 1; }
+# The browser is provided by the management service, never by this controller.
+[ ! -f "$manager" ] || sh "$manager" start >/dev/null 2>&1 || :
 [ "$actual" != stock ] || network_kind=stock
 trap 'finish' 0
 trap 'exit 0' HUP INT TERM
 printf '%s %s\n' "$$" "$controller_born" >"$control/controller.pid"
 rm -f "$control/mode.request" "$control/mode.new" "$control/controller.stopped"
 publish mount.geometry "$mount_mode";publish mount.available "$mount_mode_available"
+publish alpaca.enabled "$alpaca_enabled"
 publish mode.actual "$actual";publish mode.error none;publish mode.state starting
 if [ "$actual" = stock ];then
     printf '%s %s %s %s\n' "$app_pid" "$app_born" "$app_exe" "$actual" >"$control/application.pid"
@@ -313,16 +307,12 @@ while :;do
             fi
         fi
     else network_misses=0;fi
-    if ! matches "$web_pid" "$web_born" "$web";then
-        if alive "$web_pid";then failure identity_failed
-        else wait "$web_pid" 2>/dev/null || :;start_web || failure start_failed;fi
-    fi
     if [ -f "$control/mode.request" ];then
         requested=$(cat "$control/mode.request");rm -f "$control/mode.request"
         case "$requested" in
             stock|alpaca) transition "$requested";;
             alpaca:altaz|alpaca:eq-north|alpaca:eq-south)
-                if [ "$actual" = stock ] && [ "$mount_mode_available" = true ];then
+                if [ "$actual" = stock ] && [ "$mount_mode_available" = true ] && [ "$alpaca_enabled" = true ];then
                     mount_mode=${requested#alpaca:};publish mount.geometry "$mount_mode"
                     transition alpaca
                 else failure identity_failed;fi;;

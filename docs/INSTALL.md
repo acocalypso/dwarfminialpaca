@@ -1,6 +1,25 @@
-# Stock Mini installer (firmware 1.1.4.19)
+# Stock Mini installer (official firmware 1.1.4.19 and 1.1.5.19)
 
-This add-on targets a stock DWARF Mini running official **1.1.4.19**.
+Each kit targets exactly one official DWARF Mini firmware. Use the kit whose
+baseline equals the firmware on your Mini; the builder, the upload helper and
+the device refuse any other combination.
+
+| Official firmware | Support level | Transport upload | Alpaca switching in the default kit |
+|---|---|---|---|
+| 1.1.4.19 | verified on hardware | 1.1.4.19 -> 1.1.4.20 | enabled |
+| 1.1.5.19 | verified on hardware | 1.1.5.19 -> 1.1.5.20 | enabled |
+| 1.1.4.4 | maintenance only (existing installs) | none | no new kit |
+
+The registry is [tools/firmware_baselines.py](../tools/firmware_baselines.py);
+`python tools/firmware_baselines.py list` prints it. A firmware added to the
+registry starts as `unverified`: its default kit restores the management page
+and keeps Alpaca switching disabled, and a kit built with
+`--allow-unverified-firmware` is a **hardware-validation kit** that enables it
+for testing. What changed in 1.1.5.19, and its hardware results, are in
+[FIRMWARE-1.1.5.19.md](FIRMWARE-1.1.5.19.md).
+
+## Results on 1.1.4.19
+
 HTTP installation, startup, native camera/mount/filter operation and HTTP removal
 were validated on the development Mini upgraded to that baseline, including
 repeated installed boots and restoration of the original stock startup.
@@ -33,7 +52,8 @@ stop succeeds only when that controller is gone and its PID file and lock have
 been removed; failed cleanup or a new controller still blocks it.
 
 The installer adds the native Alpaca executable, browser, mode/network helpers,
-original startup copy and shutdown hook. It changes `/userdata/run.sh` to start
+original startup copy, shutdown hook and the management service hook
+`/etc/init.d/S20openmini-manager`. It changes `/userdata/run.sh` to start
 the mode controller at boot. **Stock remains the default operating mode.** The
 controller starts the original Bilbo, and the browser lets you select Alpaca.
 Official Bilbo, its updater, Wi-Fi credentials, camera tuning, MCU firmware,
@@ -45,6 +65,67 @@ The startup launcher checks the pinned official application and required add-on
 files before launching the controller. Missing/mismatched files fall back to
 starting the official application. This does not guarantee recovery from every
 interrupted vendor update or hardware/storage fault.
+
+## Management page and official firmware updates
+
+The browser page on port **11112** belongs to a separate management service,
+not to the mode controller. Its init hook `S20openmini-manager` runs at every
+boot after `/userdata` is mounted and before the vendor's `S21appinit`. An
+official update that rewrites `/userdata/run.sh` therefore removes the Alpaca
+startup, but the page keeps running and reports what happened.
+
+The management service only starts the page and reads status. It never starts,
+stops or replaces Bilbo, never touches the network and never changes files.
+Exactly one hardware owner remains: the mode controller when the add-on startup
+is intact, otherwise the official startup's own Bilbo.
+
+The page shows a compatibility banner and a **Device status** panel:
+
+| Field | Meaning |
+|---|---|
+| Firmware | ledger version and the firmware identified from Bilbo's MD5 |
+| Compatibility | `verified`, `unverified`, `unsupported` (unknown Bilbo), `kit_mismatch` (known firmware, other kit), `integrity_failed` |
+| Add-on | kit baseline and release |
+| Startup hook | `installed`, `missing` (official startup restored), `unknown` |
+| Mode controller | `running` / `stopped` |
+| Hardware owner | `stock`, `alpaca`, `none`, `multiple` |
+| Integrity | `ok` or the failed checks (`ledger`, `run_sh`, `updater`, `candidate`, `bundle`) |
+| Action | `none`, `reinstall` (same firmware: upload the kit again), `install_for_firmware` (use the kit for the detected firmware), `await_release` (unknown firmware: wait for a new kit), `inspect` |
+
+The same data is `GET /diagnostics` (fixed keys, no credentials or network
+configuration). Alpaca switching is refused (HTTP 409) unless the controller is
+running, the firmware is verified (or the kit is a validation kit), integrity
+is intact and exactly one owner exists. Wi-Fi join and scan need the controller
+and are refused without it.
+
+### After an official firmware update
+
+1. Leave the official update in place. Never reinstall an older firmware to
+   get Alpaca back; the kits never downgrade.
+2. Diagnose read-only. This needs a shell on the Mini: the optional USB Telnet
+   support service (`--transport telnet`, default host `10.10.10.1`) or a
+   working SSH key in `.local/device.json` (`--transport ssh`):
+
+   ```sh
+   python mini_recover.py --transport telnet diagnose
+   ```
+
+   It reads the ledger, MD5s, startup state, hooks, bundles, cache, free space
+   and owners, and recommends an action. It changes nothing on the device.
+   Without a shell, use the version shown in the DWARFLAB app and, if the
+   management page still answers, `GET /diagnostics`.
+3. If it recommends `install_kit`, check the kit for that firmware:
+
+   ```sh
+   python mini_recover.py --transport telnet plan --kit DIR --wifi-host DEVICE_IP
+   ```
+
+   This checks baseline, free space and an already present bundle, and prints
+   the upload preview and the `--execute` command. Then follow **Install**.
+
+A new kit installs into a new versioned directory. Older bundles, the restore
+script, `site.settings`, recovery directories and the USB Telnet service are
+kept. A previous bundle is not reactivated: its pinned Bilbo no longer matches.
 
 ## Current support
 
@@ -70,7 +151,9 @@ or per-unit calibration.
 
 - `mini-alpaca-install.zip`: additive vendor-updater package.
 - `mini-alpaca-remove.zip`: original startup and inactive custom shutdown hook.
-- `stock_update.py`, `mini_mode.py`: portable upload helper, without dependencies.
+- `stock_update.py`, `mini_mode.py`, `firmware_baselines.py`: portable upload
+  helper and firmware registry, without dependencies.
+- `mini_recover.py`: read-only diagnosis and upload planning.
 - `package.json`, `SHA256SUMS`: baseline, payload/target list and checksums.
 - `source.tar.gz`, `LICENSE`: corresponding project source and license.
 
@@ -78,47 +161,52 @@ Both packages carry the unmodified official firmware ZIP to restore the
 full-update cache after the vendor deletes its previous package. The nested
 archive retains its manufacturer and third-party licenses; it is not covered
 by this project's GPL license. The builder obtains that archive separately from
-[DWARFLAB's download page](https://www.dwarflab.com/gb/pages/dwarflab-app-firmware-download).
-The builder pins its full ZIP SHA-256 to
-`40aed1496de64cfef08950ff769e70d1901d4b1683b51bcab1bf90184bddfb05`.
+[DWARFLAB's download page](https://www.dwarflab.com/gb/pages/dwarflab-app-firmware-download)
+and pins its SHA-256 from the registry (`python tools/firmware_baselines.py sha256 VERSION`).
 
 ## Version ledger: read before uploading
 
-The inspected vendor HTTP upload path requires a numeric `newVersion` greater
-than the current **factory/update ledger**, and advances that ledger even for an
-application-only package. The displayed application version alone may differ
-from the ledger after a prior custom update. The helper therefore requires an
-explicit `--current-version` and `--new-version`; it never guesses a new release
-number or silently resets the ledger.
+The vendor HTTP upload path requires a numeric `newVersion` strictly greater
+than the **factory ledger** `/userdata/config/factory/firmware_version.json`,
+and Bilbo writes `newVersion` into that ledger even for an application-only
+package. This was verified on hardware for 1.1.4.19 and by decompiling both
+Bilbo builds for 1.1.5.19 (same check, same write-back; see
+[FIRMWARE-1.1.5.19.md](FIRMWARE-1.1.5.19.md#upload-handler-static-analysis)).
+The displayed application version can differ from the ledger after a custom
+update. The helper therefore requires an explicit `--current-version` and
+`--new-version`; it never guesses a release number or silently resets the ledger.
 
-The kit uses exactly **1.1.4.19 -> 1.1.4.20** as its transport transition.
-1.1.4.20 here is a package transport value, not an official DWARFLAB release.
-At the next boot, a helper verifies the official Bilbo hash and accepts only the
-exact 1.1.4.19 or 1.1.4.20 ledger values. It restores the byte-identical official full ZIP to the vendor update cache
-(needed by subsequent differential updates), then restores the pinned official
-1.1.4.19 ledger using a synchronized temporary file and rename. It refuses other
-versions rather than overwriting a later official update.
+Each kit uses exactly one transport transition, from the registry:
+**1.1.4.19 -> 1.1.4.20** or **1.1.5.19 -> 1.1.5.20**. The `.20` value is a
+package transport value, not an official DWARFLAB release. At the next boot a
+helper verifies the official Bilbo hash and accepts only the exact baseline or
+transport ledger. It restores the byte-identical official full ZIP to the vendor
+update cache (needed by later differential updates) when it is missing or
+different, then restores the official baseline ledger with a synchronized
+temporary file and rename. Any other ledger, for example a later official
+update, is left untouched.
 
-Installation and removal both require the same 19 -> 20 transition. Finish the
-post-update boot before attempting the next upload. A removal package installs
-a one-shot startup helper that restores the ledger and the exact original
-startup script before running stock. An interrupted or failed first boot can
-leave the temporary transport ledger in place; do not guess a higher number to
-retry. Inspect or recover that state first. Displayed application version alone
-does not independently prove that ledger restoration completed.
+Installation and removal both use the same transition. Finish the post-update
+boot before attempting the next upload. A removal package installs a one-shot
+startup helper that restores the ledger and the exact original startup script
+before running stock. An interrupted or failed first boot can leave the
+temporary transport ledger in place; do not guess a higher number to retry.
+Inspect it first (`mini_recover.py diagnose` reports `inspect_ledger`).
 
 ## Install
 
-1. Verify this is a Mini on official 1.1.4.19, with sufficient battery and stable
-   power. Keep it idle and disconnect the DWARFLAB app and astronomy clients.
+1. Verify that the Mini runs the official firmware of this kit
+   (`package.json` `baseline`), with sufficient battery and stable power. Keep it idle and disconnect the DWARFLAB app and astronomy clients.
    Use the Mini's actual LAN address. When testing USB networking, connect only
    one Mini at a time: different units may share `10.10.10.1`.
 2. Extract the kit into a new directory. Preview the upload:
 
    ```sh
    python stock_update.py upload --kit . --host 192.168.178.90 \
-     --current-version 1.1.4.19 --new-version 1.1.4.20
+     --current-version 1.1.5.19 --new-version 1.1.5.20
    ```
+
+   For a 1.1.4.19 kit use `--current-version 1.1.4.19 --new-version 1.1.4.20`.
 
    This performs a read-only application-version query, verifies the local
    package, and prints the intended request. It uploads nothing.
@@ -129,8 +217,9 @@ does not independently prove that ledger restoration completed.
 4. Wait for update completion in the official application. Only after it has
    finished, power the Mini off and on. The startup change takes effect on the
    next boot. Do not use a plain Linux `reboot` command.
-5. Confirm the DWARFLAB app still connects. Open `http://DEVICE_IP:11112/`.
-   Disconnect the app, confirm idle in the browser and enable Alpaca. Connect
+5. Confirm the DWARFLAB app still connects. Open `http://DEVICE_IP:11112/` and
+   check **Device status**. Disconnect the app, confirm idle in the browser and
+   enable Alpaca (not offered by a default kit on unverified firmware). Connect
    NINA on port **11111**. Discovery uses UDP **32227**.
 
 For EQ, physically set up the Mini first, select the correct celestial pole
@@ -148,12 +237,12 @@ and then explicitly execute the removal package, after confirming the previous p
 
 ```sh
 python stock_update.py upload --kit . --action remove --host DEVICE_IP \
-  --current-version 1.1.4.19 --new-version 1.1.4.20
+  --current-version BASELINE --new-version TRANSPORT
 ```
 
 Add `--execute` only when ready to upload. Wait for completion before powering
-off/on. The next boot restores the original startup and 1.1.4.19 ledger; the custom
-browser will be absent. Inert add-on files remain on storage. If the application or network is unavailable, HTTP
+off/on. The next boot restores the original startup and baseline ledger; the
+management hook becomes an inert stub and the custom browser will be absent. Inert add-on files remain on storage. If the application or network is unavailable, HTTP
 removal cannot work; USB networking is an alternate route, not a guaranteed root
 shell or independently validated stock-device recovery procedure.
 
@@ -167,10 +256,13 @@ Build the three uClibc executables as described in [BUILD.md](BUILD.md), then:
 
 ```sh
 python tools/stock_update.py build \
-  --official-archive /path/to/dwarf_mini_upgrade_firmware_v1.1.4.19.zip \
+  --official-archive /path/to/dwarf_mini_upgrade_firmware_v1.1.5.19.zip \
   --binary-directory build/uclibc --output artifacts/mini-stock-kit \
-  --directions 0,0 --mount-mode altaz
+  --directions 0,0 --mount-mode altaz --release v0.3.0
 ```
+
+The baseline is identified from the archive SHA-256 (`--baseline` makes it
+explicit). Add `--allow-unverified-firmware` only for a hardware-validation kit.
 
 The output must be a new directory. Direction bits are physical wiring
 configuration, carried explicitly in the package; this is not per-unit optical

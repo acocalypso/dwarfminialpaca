@@ -13,16 +13,54 @@ import io
 import subprocess
 import tarfile
 
+import firmware_baselines
+
 ROOT=Path(__file__).resolve().parents[1]
-OLD = b'/userdata/bin/bilbo > /dev/null 2>&1 &\n'
-STOCK_MD5={'1.1.4.4':'558770715b26a9112d73d8eff2154242',
-           '1.1.4.19':'1bf16ed5f3fca85732caec7ba21ca9a1'}
+OLD = firmware_baselines.LAUNCH_LINE
+STOCK_MD5=firmware_baselines.stock_md5()
+# Bundle files that the boot entry and the management service verify by MD5.
+REQUIRED=('mode-control.sh','mode-health.sh','network.sh','stock-network.sh','dwarf-wifi-setup',
+          'dwarf-mini-motor-probe','boot-stop','run.sh.original')
+# The shell templates carry the 1.1.4.4 Bilbo digest; rendering substitutes the baseline's.
+TEMPLATE_MD5='558770715b26a9112d73d8eff2154242'
+
+
+def arm_elf(data,name):
+    # Live bundles require ARM ELF, not an accidentally selected host build.
+    if len(data)<20 or data[:6]!=b'\x7fELF\x01\x01' or data[18:20]!=b'\x28\x00':
+        raise ValueError('Expected little-endian ARM ELF for '+name)
+    return data
+
+
+def alpaca_allowed(baseline,allow_unverified=False):
+    """Alpaca switching: verified firmware, or unverified only for explicit hardware validation."""
+    level=firmware_baselines.get(baseline)['level']
+    return level in ('verified','maintenance') or (level=='unverified' and allow_unverified)
+
+
+def render_manager(device_directory,baseline,candidate,candidate_md5,selected_run_md5,required,alpaca_enabled,release):
+    """Independent management service; required maps bundle file names to MD5."""
+    entry=firmware_baselines.get(baseline)
+    if not re.fullmatch(r'[A-Za-z0-9._+-]{1,40}',release):raise ValueError('Release must be a short plain identifier')
+    if not re.fullmatch(r'[0-9a-f]{32}',selected_run_md5):raise ValueError('Expected selected startup MD5')
+    for name,md5 in required.items():
+        if not re.fullmatch(r'[A-Za-z0-9_.-]+',name) or not re.fullmatch(r'[0-9a-f]{32}',md5):raise ValueError('Invalid required-file table')
+    text=(ROOT/'tools/deployment/mini-manager.sh').read_text()
+    values={'@MODE_DIRECTORY@':device_directory,'@KIT_BASELINE@':baseline,'@KIT_TRANSPORT@':entry.get('transport','none'),
+            '@ALPACA_ENABLED@':'true' if alpaca_enabled else 'false','@RELEASE@':release,
+            '@CANDIDATE@':candidate,'@CANDIDATE_MD5@':candidate_md5,'@RUN_MD5@':selected_run_md5,
+            '@BASELINE_TABLE@':firmware_baselines.shell_table(),
+            '@REQUIRED_FILES@':'\n'.join(n+' '+m for n,m in sorted(required.items()))}
+    for key,value in values.items():text=text.replace(key,value)
+    if re.search(r'@[A-Z_]+@',text):raise ValueError('Unresolved manager template')
+    return text.encode()
 
 
 def render(run_sh,candidate,candidate_md5,output,device_directory,binary_directory,
-           directions=None,travel=None,time_server=None,mount_mode='altaz',baseline='1.1.4.4',focuser_readonly=True,focuser_motion=False):
+           directions=None,travel=None,time_server=None,mount_mode='altaz',baseline='1.1.4.4',focuser_readonly=True,focuser_motion=False,
+           allow_unverified=False,release='dev'):
     if focuser_motion:focuser_readonly=False
-    if baseline not in STOCK_MD5:raise ValueError('Unsupported stock baseline')
+    if baseline not in firmware_baselines.stock_md5():raise ValueError('Unsupported stock baseline')
     if not re.fullmatch(r'/userdata/openmini/modes-[a-f0-9]{7,40}',device_directory):
         raise ValueError('Use a versioned /userdata/openmini/modes-<commit> directory')
     output=Path(output)
@@ -63,6 +101,7 @@ def render(run_sh,candidate,candidate_md5,output,device_directory,binary_directo
         '@MOUNT_MODE_ARGUMENTS@':'set -- "$@" --mini-mount-mode "$mount_mode"' if directions and travel else '# AltAz geometry remains the default.',
         '@MOUNT_MODE@':mount_mode,
         '@MOUNT_MODE_AVAILABLE@':'true' if directions and travel else 'false',
+        '@ALPACA_ENABLED@':'true' if alpaca_allowed(baseline,allow_unverified) else 'false',
         '@FOCUSER_ARGUMENTS@':'set -- "$@" --mini-focuser' if focuser_motion else ('set -- "$@" --mini-focuser-readonly' if focuser_readonly else '# No physical focuser provider configured.'),
     }
     files={'run.sh':selected,'run.sh.original':original}
@@ -79,19 +118,18 @@ def render(run_sh,candidate,candidate_md5,output,device_directory,binary_directo
         text=text.replace('/userdata/openmini/network.sh',device_directory+'/network.sh')
         text=text.replace('/userdata/openmini/dwarf-wifi-setup',device_directory+'/dwarf-wifi-setup')
         for key,value in values.items():text=text.replace(key,value)
-        text=text.replace(STOCK_MD5['1.1.4.4'],STOCK_MD5[baseline])
+        text=text.replace(TEMPLATE_MD5,firmware_baselines.stock_md5()[baseline])
         # Site configuration remains shared across versioned controller bundles.
         text=text.replace('"$persistent/site.settings"','"/userdata/openmini/site.settings"')
         if re.search(r'@[A-Z_]+@',text):raise ValueError('Unresolved controller template')
         files[name]=text.encode()
     for name in ['dwarf-wifi-setup','dwarf-mini-motor-probe']:
-        data=(Path(binary_directory)/name).read_bytes()
-        # Live bundles require ARM ELF, not an accidentally selected host build.
-        if len(data)<20 or data[:6]!=b'\x7fELF\x01\x01' or data[18:20]!=b'\x28\x00':
-            raise ValueError('Expected little-endian ARM ELF for '+name)
-        files[name]=data
-    manifest=dict(candidate=candidate,candidate_md5=candidate_md5,directions=directions,travel=travel,time_server=time_server,mount_mode=mount_mode,baseline=baseline,focuser_readonly=focuser_readonly,focuser_motion=focuser_motion)
-    manifest.update(schema_version=2,device_directory=device_directory,default_mode='stock',
+        files[name]=arm_elf((Path(binary_directory)/name).read_bytes(),name)
+    files['manager.sh']=render_manager(device_directory,baseline,candidate,candidate_md5,values['@RUN_MD5@'],
+        {n:hashlib.md5(files[n]).hexdigest() for n in REQUIRED},alpaca_allowed(baseline,allow_unverified),release)
+    manifest=dict(candidate=candidate,candidate_md5=candidate_md5,directions=directions,travel=travel,time_server=time_server,mount_mode=mount_mode,baseline=baseline,focuser_readonly=focuser_readonly,focuser_motion=focuser_motion,
+                  alpaca_enabled=alpaca_allowed(baseline,allow_unverified),release=release)
+    manifest.update(schema_version=3,device_directory=device_directory,default_mode='stock',
                     original_run_md5=values['@ORIGINAL_RUN_MD5@'],selected_run_md5=values['@RUN_MD5@'],
                     files={name:hashlib.sha256(data).hexdigest() for name,data in files.items()})
     output.mkdir(parents=True)
@@ -109,6 +147,8 @@ def main():
     render_parser.add_argument('--directions');render_parser.add_argument('--travel');render_parser.add_argument('--time-server')
     render_parser.add_argument('--mount-mode',choices=['altaz','eq-north','eq-south'],default='altaz')
     render_parser.add_argument('--baseline',choices=sorted(STOCK_MD5),default='1.1.4.4')
+    render_parser.add_argument('--allow-unverified-firmware',action='store_true',help='Hardware validation only: allow Alpaca on unverified firmware')
+    render_parser.add_argument('--release',default='dev')
     focus_group=render_parser.add_mutually_exclusive_group()
     focus_group.add_argument('--without-focuser',action='store_true')
     focus_group.add_argument('--focuser-motion',action='store_true',help='Healthy Mini only: enable native absolute focusing')
@@ -126,7 +166,7 @@ def main():
     candidate_parser.add_argument('--execute',action='store_true')
     a=p.parse_args()
     if a.action=='render':
-        print(json.dumps(render(a.run_sh,a.candidate,a.candidate_md5,a.output,a.device_directory,a.binary_directory,a.directions,a.travel,a.time_server,a.mount_mode,a.baseline,not a.without_focuser,a.focuser_motion),indent=2))
+        print(json.dumps(render(a.run_sh,a.candidate,a.candidate_md5,a.output,a.device_directory,a.binary_directory,a.directions,a.travel,a.time_server,a.mount_mode,a.baseline,not a.without_focuser,a.focuser_motion,a.allow_unverified_firmware,a.release),indent=2))
     else:
         if not a.execute:p.error('Staging writes device files; add --execute intentionally')
         if a.action=='stage-candidate':report=stage_candidate(a.binary,a.device_path,a.config,a.baseline)
@@ -136,13 +176,14 @@ def main():
 
 def verified_bundle(bundle):
     bundle=Path(bundle);manifest=json.loads((bundle/'manifest.json').read_text())
-    if manifest.get('schema_version') not in [1,2] or manifest.get('default_mode')!='stock':raise ValueError('Unsupported mode bundle')
+    if manifest.get('schema_version') not in [1,2,3] or manifest.get('default_mode')!='stock':raise ValueError('Unsupported mode bundle')
     if not re.fullmatch(r'/userdata/openmini/modes-[a-f0-9]{7,40}',manifest.get('device_directory','')):raise ValueError('Invalid device directory')
     if not re.fullmatch(r'/userdata/fw-recovery-[A-Za-z0-9_-]+/[A-Za-z0-9_-]+/bilbo',manifest.get('candidate','')):raise ValueError('Invalid candidate path')
     for key in ['candidate_md5','original_run_md5','selected_run_md5']:
         if not re.fullmatch(r'[a-f0-9]{32}',manifest.get(key,'')):raise ValueError('Invalid pinned digest')
     names={'run.sh','run.sh.original','mode-control.sh','mode-health.sh','network.sh','stock-network.sh','restore.sh','boot-stop','reboot.sh','dwarf-wifi-setup','dwarf-mini-motor-probe'}
-    if manifest['schema_version']==2:names.add('activate.sh')
+    if manifest['schema_version']>=2:names.add('activate.sh')
+    if manifest['schema_version']>=3:names.add('manager.sh')
     if set(manifest.get('files',{}))!=names:raise ValueError('Unexpected bundle files')
     for name,expected in manifest['files'].items():
         path=bundle/name
@@ -236,7 +277,7 @@ printf uploaded
 
 def activate(bundle,config_path):
     manifest=verified_bundle(bundle)
-    if manifest['schema_version']!=2:raise ValueError('Activation requires a current bundle')
+    if manifest['schema_version']<2:raise ValueError('Activation requires a current bundle')
     spec=importlib.util.spec_from_file_location('activate_device_transport',ROOT/'tools/mini_device.py')
     device=importlib.util.module_from_spec(spec);spec.loader.exec_module(device)
     config=device.configuration(Path(config_path));host='10.10.10.1'

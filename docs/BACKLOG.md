@@ -1,5 +1,9 @@
 # Remaining work
 
+- On 1.1.5.19 hardware: test the removal package, and an official firmware
+  update over an installed add-on (page must stay up and report `reinstall` or
+  `await_release`). Both are covered only by the sandbox tests so far.
+
 - Recheck the field client's "mount not connected" direction-pad message after
   installing the tracking-offset getter fix. Live Mini checks passed both rate
   reads and short positive/negative MoveAxis runs on both axes, including stop
