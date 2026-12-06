@@ -26,7 +26,7 @@ class RegistryTest(unittest.TestCase):
         self.assertEqual(fb.installer_versions(), ['1.1.4.19', '1.1.5.19'])
         self.assertEqual(fb.get('1.1.4.4')['level'], 'maintenance')
         self.assertEqual(fb.get('1.1.4.19')['level'], 'verified')
-        self.assertEqual(fb.get('1.1.5.19')['level'], 'unverified')
+        self.assertEqual(fb.get('1.1.5.19')['level'], 'verified')
 
     def test_device_measured_pins_for_1_1_5_19(self):
         e = fb.installer('1.1.5.19')
@@ -86,12 +86,14 @@ class RegistryTest(unittest.TestCase):
 
     def test_alpaca_permission(self):
         self.assertTrue(mini_mode.alpaca_allowed('1.1.4.19'))
+        self.assertTrue(mini_mode.alpaca_allowed('1.1.5.19'))
+        fb.BASELINES['1.1.5.19']['level'] = 'unverified'
         self.assertFalse(mini_mode.alpaca_allowed('1.1.5.19'))
         self.assertTrue(mini_mode.alpaca_allowed('1.1.5.19', allow_unverified=True))
 
     def test_shell_table(self):
         rows = fb.shell_table().splitlines()
-        self.assertIn('1.1.5.19 unverified 3f817d30d0643dd755b020b0d7bcb7ad 46b9c850e4b129e0dc4d72dd0765208d '
+        self.assertIn('1.1.5.19 verified 3f817d30d0643dd755b020b0d7bcb7ad 46b9c850e4b129e0dc4d72dd0765208d '
                       '169c4b735bbad7da3ac100f7731c5f1b', rows)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):

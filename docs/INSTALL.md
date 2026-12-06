@@ -7,15 +7,16 @@ the device refuse any other combination.
 | Official firmware | Support level | Transport upload | Alpaca switching in the default kit |
 |---|---|---|---|
 | 1.1.4.19 | verified on hardware | 1.1.4.19 -> 1.1.4.20 | enabled |
-| 1.1.5.19 | unverified: pins and files checked, hardware tests pending | 1.1.5.19 -> 1.1.5.20 | disabled (page and diagnostics only) |
+| 1.1.5.19 | verified on hardware | 1.1.5.19 -> 1.1.5.20 | enabled |
 | 1.1.4.4 | maintenance only (existing installs) | none | no new kit |
 
 The registry is [tools/firmware_baselines.py](../tools/firmware_baselines.py);
-`python tools/firmware_baselines.py list` prints it. A 1.1.5.19 kit built with
-`--allow-unverified-firmware` is a **hardware-validation kit**: it enables
-Alpaca switching on that firmware for testing. Use it only on a unit you are
-prepared to test and recover. What changed in 1.1.5.19, and what still needs
-testing, is in [FIRMWARE-1.1.5.19.md](FIRMWARE-1.1.5.19.md).
+`python tools/firmware_baselines.py list` prints it. A firmware added to the
+registry starts as `unverified`: its default kit restores the management page
+and keeps Alpaca switching disabled, and a kit built with
+`--allow-unverified-firmware` is a **hardware-validation kit** that enables it
+for testing. What changed in 1.1.5.19, and its hardware results, are in
+[FIRMWARE-1.1.5.19.md](FIRMWARE-1.1.5.19.md).
 
 ## Results on 1.1.4.19
 

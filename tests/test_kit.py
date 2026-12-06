@@ -214,7 +214,8 @@ class Official11519KitTest(KitTestBase):
         entry = fb.installer('1.1.5.19')
         self.check_structure(report, kit, entry)
         self.assertEqual(report['baseline'], '1.1.5.19')
-        self.assertFalse(report['hardware_verified'])
+        self.assertTrue(report['hardware_verified'])
+        self.assertTrue(report['alpaca_enabled'])
         self.assertEqual(md5(payload(kit)['bin/stock-firmware.zip']), entry['archive_md5'])
         self.assertLess(report['packages']['install']['size'], stock_update.MAX_ZIP)
 

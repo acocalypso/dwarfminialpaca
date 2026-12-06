@@ -48,7 +48,11 @@ BASELINES = {
         motor_sha256='239d2f553584a0f28e615075f873335ad3665964b794349f544ec18c3e945a2a',
     ),
     '1.1.5.19': dict(
-        level='unverified',
+        # Hardware-verified 2026-12-06 on the development Mini: install upload
+        # 1.1.5.19 -> 1.1.5.20, first-boot ledger/cache restoration, management
+        # page, stock/Alpaca handoff, camera exposure, filter, short mount and
+        # focuser moves.
+        level='verified',
         transport='1.1.5.20',
         archive_name='dwarf_mini_upgrade_firmware_v1.1.5.19.zip',
         archive_size=27790753,

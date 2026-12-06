@@ -1,14 +1,8 @@
 # Remaining work
 
-- Hardware validation of official firmware 1.1.5.19 on a Mini (list in
-  [FIRMWARE-1.1.5.19.md](FIRMWARE-1.1.5.19.md#hardware-validation-still-needed-on-11519)):
-  vendor acceptance of the 1.1.5.19 -> 1.1.5.20 upload, first-boot ledger and
-  cache restoration, management page and diagnostics, stock under the
-  controller (app connection, cloud features), stock/Alpaca handoff with the
-  validation kit, camera, mount, filters, focuser position and removal. After it
-  passes, change the 1.1.5.19 registry level to `verified`.
-- Confirm on hardware that `S20openmini-manager` starts the page at boot after
-  `S20linkmount`, and keeps it after an official update rewrites `run.sh`.
+- On 1.1.5.19 hardware: test the removal package, and an official firmware
+  update over an installed add-on (page must stay up and report `reinstall` or
+  `await_release`). Both are covered only by the sandbox tests so far.
 
 - Recheck the field client's "mount not connected" direction-pad message after
   installing the tracking-offset getter fix. Live Mini checks passed both rate

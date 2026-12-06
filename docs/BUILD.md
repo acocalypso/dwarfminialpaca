@@ -213,9 +213,9 @@ python3 tools/stock_update.py build \
   --directions 0,0 --mount-mode altaz --focuser-motion
 ```
 
-The command prints a JSON package summary when successful. For 1.1.5.19 the
-kit keeps Alpaca switching disabled until that firmware is hardware-verified;
-add `--allow-unverified-firmware` only to build a hardware-validation kit.
+The command prints a JSON package summary when successful. For a firmware the
+registry marks `unverified`, the kit keeps Alpaca switching disabled; add
+`--allow-unverified-firmware` only to build a hardware-validation kit.
 
 `--directions 0,0` is the direction profile used for the validated Mini setup;
 it does not establish an arbitrary unit's mechanical or optical calibration.

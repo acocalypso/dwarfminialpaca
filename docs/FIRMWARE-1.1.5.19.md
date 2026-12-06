@@ -83,13 +83,14 @@ Applier: `0x00527f84` and `0x006181e0`, same body.
   cloud admission layer. The cloud error mapper is called from a different
   router, not from `/uploadFirmwareDiff`. A runtime gate wired elsewhere cannot
   be fully excluded by static analysis.
-- Not resolved: whether this path deletes previous update ZIPs (the add-on
-  restores the cached full ZIP either way), and where `fullFileMd5` is checked.
+- Not resolved statically: where `fullFileMd5` is checked. On hardware the
+  vendor deleted the previous cached ZIP after the upload; the first boot
+  restores it.
 
 **Consequence:** the transport upload `1.1.5.19 -> 1.1.5.20` uses the same
 accepted path as the hardware-proven `1.1.4.19 -> 1.1.4.20`. The first boot
 restores the 1.1.5.19 ledger and refuses any other value, so a later official
-ledger is never reset. Acceptance on hardware is still to be confirmed.
+ledger is never reset. Confirmed on hardware (below).
 
 ## Package manifests
 
@@ -102,29 +103,29 @@ directory -> `/userdata/config` (`debug_config.yaml`, all options false).
 ## What this means for the add-on
 
 - 1.1.5.19 is registered with its own pins (Bilbo, `run.sh`, updater, ledger,
-  archive) and transport version 1.1.5.20.
-- Level **unverified**: the default kit restores the management page and the
-  stock startup control but keeps Alpaca switching disabled.
-  `--allow-unverified-firmware` builds the hardware-validation kit.
+  archive) and transport version 1.1.5.20, at level **verified**.
 - The camera, motor and filter code paths of the add-on talk to unchanged
-  drivers, MCU firmware and tuning, so the existing runtime is expected to work
-  (inferred). The new motor reset and focus-limit features belong to stock Bilbo
-  and are not used by the add-on.
+  drivers, MCU firmware and tuning. The new motor reset and focus-limit
+  features belong to stock Bilbo and are not used by the add-on.
 
-## Hardware validation still needed on 1.1.5.19
+## Hardware results on 1.1.5.19 (2026-12-06, development Mini)
 
-1. Vendor acceptance of the 1.1.5.19 -> 1.1.5.20 install upload and first-boot
-   ledger/cache restoration.
-2. Management page on 11112 after boot, and again after an official update
-   overwrites `run.sh`.
-3. Stock startup through the mode controller: DWARFLAB app connection, the
-   photon_link/cloud features and the new libraries under controller ownership.
-4. Stock -> Alpaca -> stock handoff (validation kit), including Wi-Fi/AP handoff.
-5. Camera exposure and image readout, mount short moves, filter wheel, CPU
-   temperature under Alpaca.
-6. Focuser read-only position; physical focuser motion only on a healthy unit
-   with explicit approval.
-7. Removal package and return to the official startup.
+| Check | Result |
+|---|---|
+| Install upload 1.1.5.19 -> 1.1.5.20 (`updateFileType=0`) | accepted (`code 0`), ledger advanced to 1.1.5.20, launcher and bundle written as built |
+| Vendor update cache | the vendor stores the uploaded package as `dwarf_mini_upgrade_firmware_v1.1.5.20.zip` and deletes the 1.1.5.19 ZIP |
+| First boot | ledger restored to official 1.1.5.19, official ZIP restored (MD5 `3b30833e...`) |
+| Management service | `S20openmini-manager` started the page on 11112 at boot; diagnostics correct |
+| Hardware owner | exactly one at every check: stock under the controller, Alpaca after handoff, stock again |
+| Handoff | stock -> Alpaca about 14 s, Alpaca -> stock about 40 s, no errors |
+| Camera | 1 s exposure, 1920x1080 RAW (Bayer) ImageBytes download |
+| Filter wheel | Astro / Duo-Band / Dark; Dark and back to Astro in about 0.2 s each |
+| Mount | MoveAxis 2 deg/s for 0.5 s each way on both axes; slewing reported and stopped |
+| Focuser | absolute, max 702; 30 -> 32 -> 30 exactly |
+| Stock after return | official services (80, 554, 8082, 9900) listening |
+
+Not tested on 1.1.5.19: on-sky slews and sync, the removal package, and an
+official update overwriting an installed add-on (covered by the sandbox tests).
 
 ## File hashes
 
