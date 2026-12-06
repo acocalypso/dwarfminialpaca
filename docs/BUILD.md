@@ -12,8 +12,10 @@ the Mini's existing firmware updater. It also creates a removal ZIP so you can
 restore the original startup. Building the package does not connect to or change
 your Mini.
 
-The stock installer supports **DWARF Mini firmware 1.1.4.19 only**. Check the
-firmware version in the DWARFLAB app first. Do not substitute a DWARF II/3 package,
+The stock installer supports **DWARF Mini firmware 1.1.4.19 and 1.1.5.19**
+(1.1.5.19 not yet hardware-verified; see [INSTALL.md](INSTALL.md)). Check the
+firmware version in the DWARFLAB app first and build the kit for exactly that
+version. Do not substitute a DWARF II/3 package,
 another Mini firmware version, or a Luckfox operating-system image. The compiler
 download below comes from Luckfox; its firmware images are not used.
 
@@ -179,18 +181,18 @@ Use the uClibc files in `build/uclibc`, not the host or static-musl builds.
 
 ### 6. Download and check the original Mini firmware
 
-The package builder needs the **unmodified official 1.1.4.19 ZIP**. It checks the
-original startup, application and updater, and includes the original archive
-for update-cache restoration. Keep it zipped; do not extract or repack it.
+The package builder needs the **unmodified official ZIP of your Mini's
+firmware**. It checks the original startup, application and updater, and
+includes the original archive for update-cache restoration. Keep it zipped; do
+not extract or repack it. Set `FW` to your firmware version (`1.1.5.19` or
+`1.1.4.19`); the URL and checksum come from the project's firmware registry:
 
 ```bash
+FW=1.1.5.19
 mkdir -p artifacts/vendor
-curl --fail --location \
-  --output artifacts/vendor/dwarf_mini_upgrade_firmware_v1.1.4.19.zip \
-  https://global.dwarflabapp.com/dwarf-prod/system/fireware/version/4/dwarf_mini_upgrade_firmware_v1.1.4.19.zip
-printf '%s  %s\n' \
-  40aed1496de64cfef08950ff769e70d1901d4b1683b51bcab1bf90184bddfb05 \
-  artifacts/vendor/dwarf_mini_upgrade_firmware_v1.1.4.19.zip | sha256sum --check
+ARCHIVE=artifacts/vendor/$(python3 tools/firmware_baselines.py archive-name $FW)
+curl --fail --location --output "$ARCHIVE" "$(python3 tools/firmware_baselines.py url $FW)"
+printf '%s  %s\n' "$(python3 tools/firmware_baselines.py sha256 $FW)" "$ARCHIVE" | sha256sum --check
 ```
 
 The final line must end in **`OK`**. If the download URL stops working, obtain
@@ -205,13 +207,15 @@ physical focuser control. The output directory must not exist yet.
 
 ```bash
 python3 tools/stock_update.py build \
-  --official-archive artifacts/vendor/dwarf_mini_upgrade_firmware_v1.1.4.19.zip \
+  --official-archive "$ARCHIVE" --baseline $FW \
   --binary-directory build/uclibc \
   --output artifacts/mini-stock-kit \
   --directions 0,0 --mount-mode altaz --focuser-motion
 ```
 
-The command prints a JSON package summary when successful.
+The command prints a JSON package summary when successful. For 1.1.5.19 the
+kit keeps Alpaca switching disabled until that firmware is hardware-verified;
+add `--allow-unverified-firmware` only to build a hardware-validation kit.
 
 `--directions 0,0` is the direction profile used for the validated Mini setup;
 it does not establish an arbitrary unit's mechanical or optical calibration.
@@ -270,9 +274,10 @@ step. This is an updater package, not an SD-card image or a USB disk image.
 The supported upload helper uses the stock HTTP updater; copying the ZIP to a
 USB drive or selecting an unrelated board-flashing tool will not install it.
 
-The installer uses **1.1.4.19 → 1.1.4.20** as an updater transport transition;
-1.1.4.20 is not claimed to be a new official firmware release. The next boot
-restores the pinned official 1.1.4.19 version ledger. Read the guide's
+The installer uses **1.1.4.19 → 1.1.4.20** or **1.1.5.19 → 1.1.5.20** as an
+updater transport transition (`python3 tools/firmware_baselines.py transport $FW`);
+the `.20` value is not claimed to be an official firmware release. The next boot
+restores the pinned official version ledger. Read the guide's
 [version-ledger explanation](INSTALL.md#version-ledger-read-before-uploading)
 before uploading, and do not guess a higher version to retry an interrupted
 installation. Stock remains the default operating mode after installation.
@@ -293,7 +298,7 @@ rebuild that older source version.
 | `arm-rockchip...gcc: not found` | Repeat the compiler export in step 4, then check its version. |
 | Compiler file exists but reports `No such file or directory` or `Exec format error` | Check `uname -m` is `x86_64`, that you are in Ubuntu rather than PowerShell, and that step 2 completed. |
 | `Expected ARM32 little-endian ELF` or `Use the uClibc build` | Repeat step 5 with the pinned compiler and pass `--binary-directory build/uclibc`. |
-| `Expected pinned official Mini 1.1.4.19 ZIP` | Repeat step 6 and check its checksum. Do not use the project source ZIP or another firmware version. |
+| `Not a pinned official Mini archive` or `Archive is official Mini ..., not the requested ...` | Repeat step 6 with the right `FW` and check its checksum. Do not use the project source ZIP or a firmware version missing from `firmware_baselines.py list`. |
 | `Output directory must not exist` | Choose a new output name, such as `artifacts/mini-stock-kit-2`, and use it for the remaining steps. |
 | ZIP/checksum verification fails | Do not upload. Build a fresh kit and check the original download. |
 | Upload times out | Do not immediately upload again or change the version number. Follow the installation guide to inspect the Mini's state. |

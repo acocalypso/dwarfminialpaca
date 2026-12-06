@@ -1,6 +1,7 @@
 # Deployment and recovery
 
-These tools recognize pinned Mini 1.1.4.4 and 1.1.4.19 application baselines,
+These tools recognize the pinned Mini application baselines of
+`tools/firmware_baselines.py` (1.1.4.4 maintenance, 1.1.4.19, 1.1.5.19),
 with existing root SSH, Telnet and USB
 recovery access. Firmware-specific binary/startup checks remain enforced.
 Deployment does not replace the kernel, bootloader or MCU. Physical camera
@@ -42,8 +43,9 @@ python3 tools/mini_mode.py stage-candidate \
   --device-path /userdata/fw-recovery-SESSION/alpaca-COMMIT/bilbo --execute
 ```
 
-For a 1.1.4.19 unit, add `--baseline 1.1.4.19` to both `stage-candidate` and
-`render`. This selects its verified official Bilbo hash rather than accepting
+Add `--baseline VERSION` (for example `1.1.5.19`) to both `stage-candidate`
+and `render`; `render` also needs `--allow-unverified-firmware` to enable Alpaca
+switching on firmware not yet hardware-verified. This selects its verified official Bilbo hash rather than accepting
 arbitrary firmware bytes. Baseline recognition does not establish native motor
 or focuser compatibility; see [stock-install limits](INSTALL.md).
 

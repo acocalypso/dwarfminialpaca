@@ -5,11 +5,11 @@
 #   git tag v0.2.0 && git push origin v0.2.0     -> build + release v0.2.0
 #   Actions > Build and release > Run workflow   -> build only (artifact)
 #
-# Follows README "Create the flashable ZIP": pinned Luckfox uClibc compiler,
-# official DWARFLAB Mini 1.1.4.19 firmware checked against its SHA-256, then
-# tools/stock_update.py build. Two kits are produced: the README default with
-# physical focuser control, and one with the focuser read-only (for a Mini
-# whose focuser must not be driven).
+# Pinned Luckfox uClibc compiler; every installer baseline in
+# tools/firmware_baselines.py is downloaded and checked against its SHA-256, then
+# tools/stock_update.py build produces per firmware: the default kit with
+# physical focuser control, a focuser read-only kit, and for firmware not yet
+# hardware-verified a validation kit with Alpaca switching enabled.
 name: Build and release
 
 on:
@@ -28,8 +28,6 @@ env:
   LUCKFOX_REVISION: 824b817f889c2cbff1d48fcdb18ab494a68f69d1
   TOOLCHAIN_TREE: c3fe8cde3c2b3d1322aa620046c89d629bc2b88a
   TOOLCHAIN_PATH: tools/linux/toolchain/arm-rockchip830-linux-uclibcgnueabihf
-  FIRMWARE_URL: https://global.dwarflabapp.com/dwarf-prod/system/fireware/version/4/dwarf_mini_upgrade_firmware_v1.1.4.19.zip
-  FIRMWARE_SHA256: 40aed1496de64cfef08950ff769e70d1901d4b1683b51bcab1bf90184bddfb05
 
 jobs:
   build:
@@ -61,26 +59,43 @@ jobs:
           readelf -l build/uclibc/bilbo | grep -q 'Requesting program interpreter: /lib/ld-uClibc.so.0'
           ls -l build/uclibc
 
-      - name: Official Mini 1.1.4.19 firmware
+      - name: Host checks and regression tests
+        run: |
+          sudo apt-get install -y --no-install-recommends gcc make python3
+          python3 tools/firmware_baselines.py list
+          (cd tests && python3 -m unittest -v test_registry test_recover)
+
+      - name: Official Mini firmware (every installer baseline in the registry)
         run: |
           mkdir -p artifacts/vendor
-          curl --fail --location --retry 3 \
-            --output artifacts/vendor/dwarf_mini_upgrade_firmware_v1.1.4.19.zip "$FIRMWARE_URL"
-          printf '%s  %s\n' "$FIRMWARE_SHA256" artifacts/vendor/dwarf_mini_upgrade_firmware_v1.1.4.19.zip | sha256sum --check
+          for v in $(python3 tools/firmware_baselines.py installers); do
+            name=$(python3 tools/firmware_baselines.py archive-name "$v")
+            curl --fail --location --retry 3 --output "artifacts/vendor/$name" \
+              "$(python3 tools/firmware_baselines.py url "$v")"
+            printf '%s  %s\n' "$(python3 tools/firmware_baselines.py sha256 "$v")" "artifacts/vendor/$name" | sha256sum --check
+          done
+
+      - name: Kit regression tests against the official archives
+        run: (cd tests && MINI_FIRMWARE_DIR=../artifacts/vendor python3 -m unittest -v test_kit)
 
       - name: Generate the install and removal ZIPs
         run: |
-          python3 tools/stock_update.py build \
-            --official-archive artifacts/vendor/dwarf_mini_upgrade_firmware_v1.1.4.19.zip \
-            --binary-directory build/uclibc --output artifacts/mini-stock-kit \
-            --directions 0,0 --mount-mode altaz --focuser-motion >/dev/null
-          python3 tools/stock_update.py build \
-            --official-archive artifacts/vendor/dwarf_mini_upgrade_firmware_v1.1.4.19.zip \
-            --binary-directory build/uclibc --output artifacts/mini-stock-kit-focuser-readonly \
-            --directions 0,0 --mount-mode altaz >/dev/null
-          for kit in artifacts/mini-stock-kit artifacts/mini-stock-kit-focuser-readonly; do
-            (cd "$kit" && sha256sum --check SHA256SUMS >/dev/null &&
+          release="${GITHUB_REF_NAME}"; [ "${GITHUB_REF_TYPE}" = tag ] || release="dev-${GITHUB_SHA::7}"
+          kit() {
+            out=$1; v=$2; shift 2
+            python3 tools/stock_update.py build --baseline "$v" --release "$release" \
+              --official-archive "artifacts/vendor/$(python3 tools/firmware_baselines.py archive-name "$v")" \
+              --binary-directory build/uclibc --output "$out" --directions 0,0 --mount-mode altaz "$@" >/dev/null
+            (cd "$out" && sha256sum --check SHA256SUMS >/dev/null &&
              python3 -m zipfile -t mini-alpaca-install.zip && python3 -m zipfile -t mini-alpaca-remove.zip)
+          }
+          for v in $(python3 tools/firmware_baselines.py installers); do
+            kit "artifacts/kits/$v" "$v" --focuser-motion
+            kit "artifacts/kits/$v-focuser-readonly" "$v"
+            if [ "$(python3 tools/firmware_baselines.py level "$v")" = unverified ]; then
+              # Hardware-validation kit: Alpaca switching enabled on firmware not yet verified.
+              kit "artifacts/kits/$v-validation" "$v" --allow-unverified-firmware --focuser-motion
+            fi
           done
 
       - name: Package release assets
@@ -89,12 +104,11 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = tag ]; then version="${GITHUB_REF_NAME}"; else version="dev-${GITHUB_SHA::7}"; fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           mkdir -p dist
-          pack() {
-            name=$2; cp -r "$1" "dist/$name"
+          for kit in artifacts/kits/*; do
+            name="dwarf-mini-alpaca-kit-$version-fw$(basename "$kit")"
+            cp -r "$kit" "dist/$name"
             (cd dist && zip -qr "$name.zip" "$name" && rm -r "$name")
-          }
-          pack artifacts/mini-stock-kit "dwarf-mini-alpaca-kit-$version"
-          pack artifacts/mini-stock-kit-focuser-readonly "dwarf-mini-alpaca-kit-$version-focuser-readonly"
+          done
           (cd dist && sha256sum *.zip > SHA256SUMS.txt)
           ls -l dist
 
@@ -110,23 +124,23 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.package.outputs.version }}
         run: |
-          cat > notes.md <<EOF
-          DWARF Mini Alpaca $VERSION for official DWARF Mini firmware **1.1.4.19** only.
-
-          - **\`dwarf-mini-alpaca-kit-$VERSION.zip\`**: standard kit (camera, mount,
-            filters, physical focuser control).
-          - \`dwarf-mini-alpaca-kit-$VERSION-focuser-readonly.zip\`: same, focuser
-            position only (for a Mini whose focuser must not be moved).
-
-          Extract one kit and follow its \`INSTALL.md\`. Check first (nothing is sent
-          without \`--execute\`):
-
-          \`\`\`sh
-          python3 stock_update.py upload --kit . --host <MINI-IP> \\
-              --current-version 1.1.4.19 --new-version 1.1.4.20
-          \`\`\`
-
-          Built from ${GITHUB_SHA} by GitHub Actions. Independent project, not affiliated
-          with DWARFLAB; no warranty.
-          EOF
+          {
+          echo "DWARF Mini Alpaca $VERSION. Choose the kit whose \`fw\` version equals the"
+          echo "official firmware version on your Mini, then follow its \`INSTALL.md\`."
+          echo
+          for v in $(python3 tools/firmware_baselines.py installers); do
+            level=$(python3 tools/firmware_baselines.py level "$v"); next=$(python3 tools/firmware_baselines.py transport "$v")
+            echo "- **Firmware $v** ($level): \`dwarf-mini-alpaca-kit-$VERSION-fw$v.zip\` (physical focuser control),"
+            echo "  \`...-fw$v-focuser-readonly.zip\` (focuser never driven). Upload as $v -> $next."
+            if [ "$level" = unverified ]; then
+              echo "  Not yet hardware-verified: the standard kits restore the browser page and keep"
+              echo "  Alpaca switching disabled. \`...-fw$v-validation.zip\` enables it for hardware testing."
+            fi
+          done
+          echo
+          echo "Run \`python3 mini_recover.py diagnose\` first; nothing is sent without \`--execute\`."
+          echo
+          echo "Built from ${GITHUB_SHA} by GitHub Actions. Independent project, not affiliated"
+          echo "with DWARFLAB; no warranty."
+          } > notes.md
           gh release create "$VERSION" dist/* --title "DWARF Mini Alpaca $VERSION" --notes-file notes.md --verify-tag

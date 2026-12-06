@@ -17,6 +17,9 @@
 #include <unistd.h>
 #include "wifi_setup_page.h"
 static volatile sig_atomic_t stopped;
+/* Started by the independent management service. Without a running mode
+ * controller (unsupported or unverified firmware), state-changing requests are refused. */
+static int managed;
 static void stop(int sig) {(void)sig;stopped=1;}
 static long long now(void) {struct timespec t;if(clock_gettime(CLOCK_MONOTONIC,&t))return -1;return (long long)t.tv_sec*1000+t.tv_nsec/1000000;}
 static int transfer(int fd,void *bytes,size_t n,int writing,long long deadline) {
@@ -133,19 +136,69 @@ static void network_detail(char out[96]) {
     for(const char *p=raw;*p;++p)if(!((*p>='a' && *p<='z') || *p=='_'))return;
     strcpy(out,raw);
 }
+/* Management-service status: fixed keys, restricted value characters. Nothing
+ * from configuration files, credentials or network settings is ever included. */
+static const char *const diagnostic_keys[]={"firmware","detected","level","kit_baseline","release","bundle","compat",
+    "alpaca_enabled","alpaca_allowed","hook","controller","owner","integrity","action","bilbo_md5","checked"};
+#define DIAGNOSTIC_COUNT (sizeof diagnostic_keys/sizeof *diagnostic_keys)
+static int diagnostic_value_ok(const char *v) {
+    if(strlen(v)>64)return 0;
+    for(const char *p=v;*p;++p)if(!((*p>='a' && *p<='z') || (*p>='A' && *p<='Z') || (*p>='0' && *p<='9') || strchr("._,:-",*p)))return 0;
+    return 1;
+}
+/* Returns 1 when a well-formed status file was read. */
+static int diagnostics_read(char values[][72]) {
+    for(size_t i=0;i<DIAGNOSTIC_COUNT;++i)values[i][0]=0;
+    int fd=open("diagnostics",O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);if(fd<0)return 0;
+    char text[2048];ssize_t n=read(fd,text,sizeof text-1);close(fd);
+    if(n<=0 || n==(ssize_t)sizeof text-1)return 0;
+    text[n]=0;int schema=0;char *save=NULL;
+    for(char *line=strtok_r(text,"\n",&save);line;line=strtok_r(NULL,"\n",&save)) {
+        char *eq=strchr(line,'=');if(!eq)continue;
+        *eq=0;const char *value=eq+1;
+        if(!strcmp(line,"schema")) {schema=!strcmp(value,"1");continue;}
+        if(!diagnostic_value_ok(value))continue;
+        for(size_t i=0;i<DIAGNOSTIC_COUNT;++i)if(!strcmp(line,diagnostic_keys[i]))snprintf(values[i],72,"%s",value);
+    }
+    return schema;
+}
+static const char *diagnostic(char values[][72],const char *key) {
+    for(size_t i=0;i<DIAGNOSTIC_COUNT;++i)if(!strcmp(key,diagnostic_keys[i]))return values[i];
+    return "";
+}
+/* Alpaca needs the controller's rendered permission and, when managed, the
+ * management service's current compatibility verdict. Both must agree. */
+static int alpaca_permitted(void) {
+    const char *const booleans[]={"true","false"};char enabled[8];
+    mode_value("alpaca.enabled",booleans,2,"false",enabled,sizeof enabled);
+    if(strcmp(enabled,"true"))return 0;
+    if(!managed)return 1;
+    char values[DIAGNOSTIC_COUNT][72];
+    return diagnostics_read(values) && !strcmp(diagnostic(values,"alpaca_allowed"),"yes");
+}
+static void diagnostics_reply(int fd) {
+    char values[DIAGNOSTIC_COUNT][72],json[2048];
+    int ok=diagnostics_read(values);
+    size_t used=(size_t)snprintf(json,sizeof json,"{\"available\":%s,\"managed\":%s,\"controller_available\":%s",
+        ok?"true":"false",managed?"true":"false",controller_available()?"true":"false");
+    for(size_t i=0;i<DIAGNOSTIC_COUNT && used<sizeof json;++i)
+        used+=(size_t)snprintf(json+used,sizeof json-used,",\"%s\":\"%s\"",diagnostic_keys[i],values[i]);
+    if(used<sizeof json)snprintf(json+used,sizeof json-used,"}\n");
+    reply(fd,200,"application/json",json);
+}
 static void mode_reply(int fd) {
     const char *const modes[]={"stock","alpaca","none","unknown"};
     const char *const states[]={"ready","switching","error","starting","stopped"};
     const char *const errors[]={"none","stop_failed","network_failed","start_failed","identity_failed","recovery_failed"};
     const char *const geometries[]={"altaz","eq-north","eq-south"},*const booleans[]={"true","false"};
-    char actual[16],state[16],error[32],geometry[16],configured[8],detail[96],json[512];
+    char actual[16],state[16],error[32],geometry[16],configured[8],detail[96],json[576];
     mode_value("mode.actual",modes,4,"unknown",actual,sizeof actual);
     mode_value("mode.state",states,5,"stopped",state,sizeof state);
     mode_value("mode.error",errors,6,"none",error,sizeof error);
     mode_value("mount.geometry",geometries,3,"altaz",geometry,sizeof geometry);
     mode_value("mount.available",booleans,2,"false",configured,sizeof configured);
     network_detail(detail);
-    snprintf(json,sizeof json,"{\"available\":%s,\"pending\":%s,\"actual\":\"%s\",\"state\":\"%s\",\"error\":\"%s\",\"network_detail\":\"%s\",\"mount_geometry\":\"%s\",\"mount_configured\":%s}\n",controller_available()?"true":"false",!access("mode.request",F_OK)?"true":"false",actual,state,error,detail,geometry,configured);
+    snprintf(json,sizeof json,"{\"available\":%s,\"pending\":%s,\"actual\":\"%s\",\"state\":\"%s\",\"error\":\"%s\",\"network_detail\":\"%s\",\"mount_geometry\":\"%s\",\"mount_configured\":%s,\"alpaca_allowed\":%s}\n",controller_available()?"true":"false",!access("mode.request",F_OK)?"true":"false",actual,state,error,detail,geometry,configured,alpaca_permitted()?"true":"false");
     reply(fd,200,"application/json",json);
 }
 /* Fixed read-only support data. Hex preserves exact bytes without JSON escaping;
@@ -204,6 +257,7 @@ static int queue_mode(const char *body,const char *token) {
     if(*geometry && (strcmp(mode,"alpaca") || (strcmp(geometry,"altaz") && strcmp(geometry,"eq-north") && strcmp(geometry,"eq-south"))))return 400;
     if(*idle && strcmp(idle,"true"))return 400;
     if(!controller_available())return 503;
+    if(!strcmp(mode,"alpaca") && !alpaca_permitted())return 409;
     const char *const modes[]={"stock","alpaca","none","unknown"};char actual[16];
     mode_value("mode.actual",modes,4,"unknown",actual,sizeof actual);
     if(*geometry) {
@@ -240,6 +294,7 @@ static int queue(const char *body,const char *token) {
         seen|=bit;body=*end?end+1:end;
     }
     if(strcmp(supplied,token))return 403;
+    if(managed && !controller_available())return 409;
     /* Legacy standalone provisioning still works. With a mode controller,
        only the ready Alpaca network owner may apply a station configuration. */
     if(!access("controller.pid",F_OK)) {
@@ -317,6 +372,7 @@ static void client(int fd,const char *token) {
     if(!strcmp(method,"GET") && !length && !strcmp(path,"/scan")) {scan_reply(fd);return;}
     if(!strcmp(method,"GET") && !length && !strcmp(path,"/mode")) {mode_reply(fd);return;}
     if(!strcmp(method,"GET") && !length && !strcmp(path,"/network-diagnostics")) {network_diagnostics(fd);return;}
+    if(!strcmp(method,"GET") && !length && !strcmp(path,"/diagnostics")) {diagnostics_reply(fd);return;}
     if(strcmp(method,"POST") || (strcmp(path,"/join") && strcmp(path,"/scan") && strcmp(path,"/mode"))) {reply(fd,404,"text/plain","Not found");return;}
     char expected[160];snprintf(expected,sizeof expected,"http://%s",host);
     if((origin_seen && strcmp(origin,expected)) || !length_seen || !type || !length) {reply(fd,403,"text/plain","Invalid form origin or type");return;}
@@ -326,6 +382,7 @@ static void client(int fd,const char *token) {
     else if(!strcmp(path,"/scan")) {
         char expected_token[80],state[32];snprintf(expected_token,sizeof expected_token,"token=%s",token);status_text(state,sizeof state);
         if(strcmp(body,expected_token))result=403;
+        else if(managed && !controller_available())result=409;
         else if(!access("trial.conf",F_OK) || !access("join.conf",F_OK) || !access("scan.request",F_OK) || !strcmp(state,"connecting"))result=409;
         else {int request=open("scan.request",O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);result=request<0?409:202;if(request>=0)close(request);}
     } else result=queue(body,token);
@@ -333,7 +390,8 @@ static void client(int fd,const char *token) {
     memset(body,0,sizeof body);
 }
 int main(int argc,char **argv) {
-    if(argc!=3) {fputs("Usage: dwarf-wifi-setup STATE_DIRECTORY PORT\n",stderr);return 2;}
+    if((argc!=3 && argc!=4) || (argc==4 && strcmp(argv[3],"--managed"))) {fputs("Usage: dwarf-wifi-setup STATE_DIRECTORY PORT [--managed]\n",stderr);return 2;}
+    managed=argc==4;
     struct stat st;if(lstat(argv[1],&st) || !S_ISDIR(st.st_mode) || st.st_uid!=geteuid() || (st.st_mode&0077) || chdir(argv[1]))return 1;
     int lock=open("web.lock",O_WRONLY|O_CREAT|O_NOFOLLOW|O_CLOEXEC,0600);if(lock<0)return 1;
     struct flock owner={.l_type=F_WRLCK,.l_whence=SEEK_SET};if(fcntl(lock,F_SETLK,&owner)) {close(lock);return 1;}

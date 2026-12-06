@@ -31,15 +31,21 @@ The setup page shows the current mode, switches between **DWARFLAB app** and
 
 ## Requirements
 
-- A DWARF Mini on official firmware **1.1.4.19** (check in the DWARFLAB app).
-  Do not use this on another firmware version, a DWARF II or a DWARF 3.
+- A DWARF Mini on official firmware **1.1.4.19** or **1.1.5.19** (check in the
+  DWARFLAB app), and the kit built for exactly that version. Do not use this on
+  another firmware version, a DWARF II or a DWARF 3.
+  - 1.1.4.19: verified on hardware.
+  - 1.1.5.19: not yet verified on hardware. The standard kit brings back the
+    setup page with firmware diagnostics but keeps **Enable Alpaca** off; the
+    `-validation` kit turns it on for testing. See
+    [docs/FIRMWARE-1.1.5.19.md](docs/FIRMWARE-1.1.5.19.md).
 - To install: a computer with **Python 3.10+** on the same network as the Mini.
 - To build it yourself (optional): Linux or WSL (x86-64); see [docs/BUILD.md](docs/BUILD.md).
 
 ## Get the update kit
 
-**Ready-made:** download `dwarf-mini-alpaca-kit-<version>.zip` from the
-repository's **Releases** page and extract it. Use the
+**Ready-made:** download `dwarf-mini-alpaca-kit-<version>-fw<firmware>.zip`
+from the repository's **Releases** page and extract it. Use the
 `-focuser-readonly` kit for a Mini whose focuser must not be driven. The folder
 contains the install and remove ZIPs, the upload helper (`stock_update.py`),
 `INSTALL.md`, checksums and the corresponding source. Releases are built by
@@ -54,18 +60,19 @@ the telescope.
 Short version; the [installation guide](docs/INSTALL.md) explains the version
 ledger and every check.
 
-1. Mini on official 1.1.4.19, battery charged, DWARFLAB app and astronomy
+1. Mini on the official firmware of the kit, battery charged, DWARFLAB app and astronomy
    clients disconnected.
 2. From inside the extracted kit folder, check what would be sent (nothing is
    uploaded without `--execute`):
 
    ```sh
    python3 stock_update.py upload --kit . --host <MINI-IP> \
-       --current-version 1.1.4.19 --new-version 1.1.4.20
+       --current-version 1.1.5.19 --new-version 1.1.5.20
    ```
 
-3. Upload for real by adding `--execute`. `1.1.4.20` is only a transport number
-   for the updater; the next boot puts the version back to 1.1.4.19.
+   (1.1.4.19 kit: `--current-version 1.1.4.19 --new-version 1.1.4.20`.)
+3. Upload for real by adding `--execute`. The `.20` number is only a transport
+   number for the updater; the next boot puts the version back to `.19`.
 4. Wait until the update has finished, then **power-cycle** the Mini. Never use
    a Linux `reboot`.
 5. Open `http://<MINI-IP>:11112`. It should show **DWARFLAB app** as the
@@ -91,7 +98,7 @@ power-cycle:
 
 ```sh
 python3 stock_update.py upload --kit . --action remove --host <MINI-IP> \
-    --current-version 1.1.4.19 --new-version 1.1.4.20 --execute
+    --current-version 1.1.5.19 --new-version 1.1.5.20 --execute
 ```
 
 The original startup and version entry are restored; inert add-on files stay
@@ -102,6 +109,10 @@ on storage. See [docs/INSTALL.md](docs/INSTALL.md#return-to-stock--remove-the-ad
 - **Stock is the default:** if an add-on file fails its check at boot, the Mini
   starts the official application as if nothing was installed. A power cycle
   always returns it to DWARFLAB mode.
+- **After an official firmware update** the Alpaca startup is gone, but the
+  setup page on port 11112 keeps running and shows what to do (**Device
+  status**). Install the kit for the new firmware; see
+  [after an official firmware update](docs/INSTALL.md#after-an-official-firmware-update).
 - **Upload timed out:** do not upload again or change the version number;
   follow the [installation guide](docs/INSTALL.md) to check the Mini's state.
 - **Mode switch or network problems:** see
@@ -115,6 +126,7 @@ on storage. See [docs/INSTALL.md](docs/INSTALL.md#return-to-stock--remove-the-ad
 | Document | Contents |
 | --- | --- |
 | [docs/INSTALL.md](docs/INSTALL.md) | Installation, version ledger, removal, recovery (shipped in the kit as `INSTALL.md`) |
+| [docs/FIRMWARE-1.1.5.19.md](docs/FIRMWARE-1.1.5.19.md) | Official 1.1.5.19 compared with 1.1.4.19, hashes, open hardware tests |
 | [docs/BUILD.md](docs/BUILD.md) | Building the kit step by step, and build reference |
 | [docs/ALPACA.md](docs/ALPACA.md) | Alpaca device behaviour: camera, mount, filters, focuser, time/site |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Runtime and mode-controller design |

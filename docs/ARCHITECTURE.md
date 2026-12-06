@@ -28,6 +28,30 @@ The mode controller checks PID, birth time, executable path and pinned applicati
 bytes. The web service queues fixed mode enums through private files, with random
 form tokens and origin checks. Browser values never become shell commands.
 
+Three processes have separate jobs, and only one of them may own hardware:
+
+| Process | Started by | Owns |
+|---|---|---|
+| Management service `manager.sh` | `/etc/init.d/S20openmini-manager` at every boot | the web process on 11112 and read-only diagnostics |
+| Mode controller `mode-control.sh` | `/userdata/run.sh` (add-on launcher) | the application (stock Bilbo or Alpaca) and the network handoff |
+| Official startup | `/userdata/run.sh` (vendor) when the launcher is gone | stock Bilbo only |
+
+The management hook is independent of `run.sh`, so an official update that
+rewrites the startup removes the controller but not the browser page. The
+manager never starts, stops or replaces an application. Every five seconds it
+publishes `/tmp/openmini-control/diagnostics` (fixed keys and characters):
+detected firmware (Bilbo MD5 against the baseline table generated from
+`tools/firmware_baselines.py`), compatibility, startup hook, controller,
+hardware owner by `/proc/*/exe`, integrity of the pinned files (every five
+minutes) and a recommended action. The web process serves it as
+`GET /diagnostics`, and in managed mode permits Alpaca only when the manager
+reports `alpaca_allowed=yes` and the controller publishes `alpaca.enabled=true`.
+Wi-Fi changes require a running controller.
+
+Kits for firmware that is registered but not hardware-verified are built with
+Alpaca disabled in the controller (`@ALPACA_ENABLED@`); the validation kit
+(`--allow-unverified-firmware`) enables it.
+
 After application exit, read-only motor queries verify idle axes and both filter
 GPIO outputs must indicate idle. Stock network daemons are identified by
 executable, arguments and birth time before retirement. Custom networking has its
