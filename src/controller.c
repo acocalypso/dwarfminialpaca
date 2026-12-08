@@ -388,6 +388,8 @@ void dw_controller_alpaca(dw_controller *c,const dw_alpaca_request *q,dw_alpaca_
         if(filter_connection && c->native.connected[DW_FILTERWHEEL] && !filter_was_connected) {
             c->native.connected[DW_FILTERWHEEL]=0;
             if(c->filter_cleanup_failed) provider_error(r,DW_HARDWARE_UNAVAILABLE,"Filter cleanup requires retry");
+            else if(c->native.exposing || c->camera_cleanup_failed)
+                provider_error(r,DW_INVALID_OPERATION,"Camera exposure or cleanup in progress");
             else filter_action=1;
         } else if(filter_connection && !c->native.connected[DW_FILTERWHEEL]) filter_action=2;
         else if(filter_move) filter_action=3;

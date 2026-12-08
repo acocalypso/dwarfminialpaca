@@ -190,7 +190,10 @@ See the [TPPA requirements](https://github.com/isbeorn/nina.plugin.polaralignmen
 ## Filters and focus
 
 Filter positions represent command history, not independent optical feedback.
-Initial position can be unknown; moves complete asynchronously.
+The first connection in Alpaca mode selects Astro if no successful filter
+command is known. Reconnecting within the same runtime preserves the last
+successfully commanded slot. Filter moves requested by a client complete
+asynchronously.
 
 Healthy units can enable `--mini-focuser`. Position is the MCU's absolute pulse
 count, read with selector 8. The permitted command domain is 0–702 counts,
