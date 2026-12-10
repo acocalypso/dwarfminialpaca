@@ -23,14 +23,11 @@ static int connect_filter(void *context,int *slot) {
     if(b->config.probe(b->config.context) ||
        filter_control_get_commanded(&b->control,&commanded)) return -1;
 
-    /* ASCOM reserves -1 for motion. Establish Astro when this runtime
-     * has no successful command to report after taking hardware ownership. */
-    if(commanded<0) {
-        if(move_filter(b,0)) return -1;
-        *slot=0;
-    } else {
-        *slot=commanded-1; /* Firmware positions are one-based. */
-    }
+    /* Reassert the last requested slot after a reconnect. Command history
+     * picks the target but cannot establish the current physical position. */
+    unsigned target=commanded<0?0u:(unsigned)(commanded-1);
+    if(move_filter(b,target)) return -1;
+    *slot=(int)target;
     return 0;
 }
 static int join_worker(dw_filter_binding *b) {
@@ -55,7 +52,7 @@ static int start_move(void *context,uint64_t generation,unsigned slot) {
 }
 static int stop_filter(void *context) {
     dw_filter_binding *b=context;
-    if(join_worker(b))return -1;
+    if(join_worker(b) || filter_control_recover(&b->control)) return -1;
     /* A client disconnect does not transfer hardware ownership. */
     return b->config.cleanup(b->config.context);
 }
