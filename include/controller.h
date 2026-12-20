@@ -23,7 +23,8 @@ typedef struct {
 } dw_camera_provider;
 
 /* Caller-owned, bounded callbacks; never reenter filter PUT/bind/unbind/destroy.
- * connect probes readiness without moving and returns commanded slot -1..2.
+ * connect establishes readiness and returns commanded slot -1..2. It may
+ * initialize the filter while no camera exposure or cleanup is in progress.
  * move completes a command, not an optical readback. stop releases resources;
  * failure retains ownership for retry. Calls run outside the state mutex. */
 typedef struct {

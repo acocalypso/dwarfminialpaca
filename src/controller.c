@@ -362,6 +362,7 @@ void dw_controller_alpaca(dw_controller *c,const dw_alpaca_request *q,dw_alpaca_
     int abort=camera_put && !strcmp(q->member,"abortexposure");
     int start=camera_put && !strcmp(q->member,"startexposure");
     int was_connected=c->native.connected[DW_CAMERA];
+    int filter_holds_camera=0;
     dw_backend backend=c->native.backend;
     /* Reuse native validation; only a registered camera can pass admission.
      * Temporary simulator policy never escapes the state mutex. */
@@ -375,9 +376,14 @@ void dw_controller_alpaca(dw_controller *c,const dw_alpaca_request *q,dw_alpaca_
         rejected(c,q,r,DW_INVALID_OPERATION,"Camera exposure or cleanup in progress");
     else if(filter.move && filter_put && c->filter_cleanup_failed && !filter_connection)
         rejected(c,q,r,DW_HARDWARE_UNAVAILABLE,"Filter cleanup requires retry");
+    else if(filter.move && filter_move && pthread_mutex_trylock(&c->camera_mutex))
+        rejected(c,q,r,DW_INVALID_OPERATION,"Camera provider operation in progress");
     else if(provider.start && camera_put && c->camera_cleanup_failed && !connection && !abort)
         rejected(c,q,r,DW_CAPTURE_FAILED,"Camera cleanup requires retry");
-    else dw_alpaca_dispatch(&c->native,q,r,monotonic());
+    else {
+        filter_holds_camera=filter.move && filter_move;
+        dw_alpaca_dispatch(&c->native,q,r,monotonic());
+    }
     c->native.backend=backend;
     int enabled=c->native.connected[DW_CAMERA];
     uint64_t generation=c->native.exposure_generation;
@@ -388,7 +394,16 @@ void dw_controller_alpaca(dw_controller *c,const dw_alpaca_request *q,dw_alpaca_
         if(filter_connection && c->native.connected[DW_FILTERWHEEL] && !filter_was_connected) {
             c->native.connected[DW_FILTERWHEEL]=0;
             if(c->filter_cleanup_failed) provider_error(r,DW_HARDWARE_UNAVAILABLE,"Filter cleanup requires retry");
-            else filter_action=1;
+            else if(c->native.exposing || c->camera_cleanup_failed)
+                provider_error(r,DW_INVALID_OPERATION,"Camera exposure or cleanup in progress");
+            /* Camera abort/disconnect clear exposure state before stop returns.
+             * Try-lock under the state mutex to avoid reversing the lock order. */
+            else if(pthread_mutex_trylock(&c->camera_mutex))
+                provider_error(r,DW_INVALID_OPERATION,"Camera provider operation in progress");
+            else {
+                filter_holds_camera=1;
+                filter_action=1;
+            }
         } else if(filter_connection && !c->native.connected[DW_FILTERWHEEL]) filter_action=2;
         else if(filter_move) filter_action=3;
         if(filter_action) {
@@ -470,7 +485,7 @@ void dw_controller_alpaca(dw_controller *c,const dw_alpaca_request *q,dw_alpaca_
         if(status) provider_error(r,DW_CAPTURE_FAILED,"Camera provider operation failed");
         pthread_mutex_unlock(&c->mutex);
     }
-    if(camera_put) pthread_mutex_unlock(&c->camera_mutex);
+    if(camera_put || filter_holds_camera) pthread_mutex_unlock(&c->camera_mutex);
     if(filter_put) pthread_mutex_unlock(&c->filter_mutex);
 }
 void dw_controller_snapshot(dw_controller *c,dw_native *s) {

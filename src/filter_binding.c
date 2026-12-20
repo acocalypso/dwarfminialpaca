@@ -12,16 +12,23 @@ struct dw_filter_binding {
     uint64_t generation;
     unsigned slot;
 };
-static int connect_filter(void *context,int *slot) {
-    dw_filter_binding *b=context;
-    *slot=-1;
-    /* A readiness probe is not position feedback. Reconnect starts unknown. */
-    return b->config.probe(b->config.context);
-}
 static int move_filter(void *context,unsigned slot) {
     dw_filter_binding *b=context;unsigned position;
     if(filter_control_firmware_position(slot,&position)) return -1;
     return filter_control_set(&b->control,position);
+}
+static int connect_filter(void *context,int *slot) {
+    dw_filter_binding *b=context;
+    int commanded;
+    if(b->config.probe(b->config.context) ||
+       filter_control_get_commanded(&b->control,&commanded)) return -1;
+
+    /* Reassert the last requested slot after a reconnect. Command history
+     * picks the target but cannot establish the current physical position. */
+    unsigned target=commanded<0?0u:(unsigned)(commanded-1);
+    if(move_filter(b,target)) return -1;
+    *slot=(int)target;
+    return 0;
 }
 static int join_worker(dw_filter_binding *b) {
     if(!b->joinable)return 0;
@@ -45,14 +52,9 @@ static int start_move(void *context,uint64_t generation,unsigned slot) {
 }
 static int stop_filter(void *context) {
     dw_filter_binding *b=context;
-    if(join_worker(b))return -1;
-    int status=b->config.cleanup(b->config.context);
-    if(!status) {
-        /* Controller admission guarantees exclusive lifecycle access. Forget
-         * command history after disconnect; never infer the startup position. */
-        b->control.commanded_position=-1;
-    }
-    return status;
+    if(join_worker(b) || filter_control_recover(&b->control)) return -1;
+    /* A client disconnect does not transfer hardware ownership. */
+    return b->config.cleanup(b->config.context);
 }
 dw_filter_binding *dw_filter_binding_create(dw_controller *controller,const dw_filter_binding_config *config) {
     if(!controller || !config || !config->probe || !config->cleanup ||

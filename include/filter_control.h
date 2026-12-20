@@ -13,6 +13,7 @@ typedef struct {
     filter_delay delay;
     void *context;
     int commanded_position;   /* -1 unknown; never an optical readback. */
+    int needs_idle;            /* A failed command may have left a strobe low. */
 } filter_control;
 
 /* Callbacks return0 or -1 with errno and must return promptly. Initialization
@@ -22,10 +23,12 @@ int filter_control_init(filter_control *control, filter_gpio_writer write_gpio,
                          filter_delay delay, void *context);
 void filter_control_destroy(filter_control *control);
 /* Verified waveform:71=0,3=0,(70,2)=positionmapping,150000us,71=1,3=1.
- * A repeated successfully commanded position is a no-op. On failure cached
- * state becomes unknown and both final idle writes are attempted; original
+ * Always sends the command. On failure command history becomes unknown and
+ * both final idle writes are attempted; the original
  * error is preserved. No hardware acknowledgement or optical success claimed. */
 int filter_control_set(filter_control *control, unsigned firmware_position);
+/* Retry the idle writes after a partial command. No writes when already idle. */
+int filter_control_recover(filter_control *control);
 int filter_control_get_commanded(filter_control *control, int *position);
 /* Native zero-based slots0..2 map to firmware positions1..3. Names derive
  * from current binary251c98; Dark capitalization is presentation only. */
