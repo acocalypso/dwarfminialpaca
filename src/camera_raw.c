@@ -10,6 +10,7 @@
 #include <unistd.h>
 #include <errno.h>
 #include <limits.h>
+#include <math.h>
 #include <string.h>
 
 /* Compiler-selected Linux UAPI, with independent current-binary ARM checks.
@@ -177,8 +178,15 @@ int dw_camera_raw_capture(dw_camera_raw *r,unsigned timeout_ms,dw_camera_raw_fra
         status=DW_RAW_FORMAT;
     else if(b.flags&V4L2_BUF_FLAG_ERROR)status=DW_RAW_IO;
     else {
-        image=dw_image_frame_copy_le16((const uint8_t*)mapping->address+plane.data_offset,
-            plane.bytesused-plane.data_offset,r->stride,r->profile.width,r->profile.height,12);
+        unsigned source=b.flags&V4L2_BUF_FLAG_TSTAMP_SRC_MASK;
+        double stamp=NAN;
+        if((b.flags&V4L2_BUF_FLAG_TIMESTAMP_MASK)==V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC &&
+           (source==V4L2_BUF_FLAG_TSTAMP_SRC_SOE || source==V4L2_BUF_FLAG_TSTAMP_SRC_EOF) &&
+           b.timestamp.tv_sec>=0 && b.timestamp.tv_usec>=0 && b.timestamp.tv_usec<1000000)
+            stamp=b.timestamp.tv_sec+b.timestamp.tv_usec/1e6;
+        image=dw_image_frame_copy_timed_le16((const uint8_t*)mapping->address+plane.data_offset,
+            plane.bytesused-plane.data_offset,r->stride,r->profile.width,r->profile.height,12,
+            stamp,source==V4L2_BUF_FLAG_TSTAMP_SRC_EOF);
         if(!image)status=errno==ENOMEM?DW_RAW_MEMORY:DW_RAW_FORMAT;
     }
     /* Requeue even a corrupt-but-valid-index frame; transfer only the safe copy. */

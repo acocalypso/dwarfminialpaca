@@ -3,6 +3,7 @@
 #include <assert.h>
 #include <string.h>
 #include <time.h>
+#include <math.h>
 
 static dw_alpaca_reply call(dw_controller *c,int device,unsigned number,const char *member) {
     dw_alpaca_request q={.device=device,.number=number};
@@ -17,7 +18,29 @@ static dw_alpaca_reply call(dw_controller *c,int device,unsigned number,const ch
     return r;
 }
 
+static void test_frame_time(double utc,double stamp,int eof,const char *expected) {
+    dw_native state;
+    dw_native_init(&state,DW_BACKEND_UNAVAILABLE,10);
+    state.external_capture=state.exposing=state.connected[DW_CAMERA]=1;
+    state.exposure_generation=1;
+    state.exposure_start=10;
+    state.exposure_start_utc=utc;
+    state.last_image=(dw_sim_image){.width=1,.height=1,.bin_x=1,.bin_y=1};
+    unsigned char pixel[2]={0};
+    dw_image_frame *frame=dw_image_frame_copy_timed_le16(pixel,2,2,1,1,12,stamp,eof);
+    assert(frame);
+    assert(!dw_native_complete_image(&state,1,frame,.25));
+    assert(state.ready && !strcmp(state.last_start,expected));
+    dw_image_frame_release(frame);
+    dw_native_destroy(&state);
+}
+
 int main(void) {
+    test_frame_time(1797897600,11.125,0,"2026-12-22T00:00:01.125");
+    test_frame_time(1797897600,11.375,1,"2026-12-22T00:00:01.125");
+    test_frame_time(NAN,11.125,0,"");
+    test_frame_time(1797897600,NAN,0,"");
+    test_frame_time(1797897600,10.125,1,"");
     dw_controller c,wide;
     assert(!dw_controller_init(&c,DW_BACKEND_UNAVAILABLE));
     assert(!dw_controller_init(&wide,DW_BACKEND_UNAVAILABLE));

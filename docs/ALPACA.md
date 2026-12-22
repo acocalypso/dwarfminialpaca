@@ -34,6 +34,13 @@ Low gains follow the shipped driver's minimum digital-gain floor.
 Reported duration follows register quantization, rather than a calibrated
 measurement of optical integration.
 
+LastExposureStartTime uses the retained frame's monotonic timestamp and the UTC
+mapping from the request, with millisecond precision. For a start-of-exposure
+timestamp the driver reports that instant directly. For an end-of-frame
+timestamp it subtracts the register-derived integration duration. This estimate
+includes any uncalibrated sensor readout delay. If the timestamp is unavailable
+or implies a start before the request, the driver reports ValueNotSet.
+
 Both cameras have independent connection, exposure, gain, ROI and retained-image
 state. ImageBytes and JSON are available for each. Disconnecting or aborting one
 camera does not clear the other's image. Both report CPU temperature. The add-on

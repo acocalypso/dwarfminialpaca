@@ -4,11 +4,14 @@
 #include <limits.h>
 #include <stdatomic.h>
 #include <stdlib.h>
+#include <math.h>
 
 struct dw_image_frame {
     atomic_uint references;
     unsigned width,height,bit_depth;
     size_t count;
+    double timestamp;
+    int end_of_frame;
     uint16_t pixels[];
 };
 static int multiply(size_t a,size_t b,size_t *out) {
@@ -21,6 +24,15 @@ static int add(size_t a,size_t b,size_t *out) {
 }
 dw_image_frame *dw_image_frame_copy_le16(const void *data,size_t length,
     size_t stride,unsigned width,unsigned height,unsigned bit_depth) {
+    return dw_image_frame_copy_timed_le16(data,length,stride,width,height,bit_depth,NAN,0);
+}
+double dw_image_frame_start(const dw_image_frame *frame,double duration) {
+    if(!frame)return NAN;
+    return frame->timestamp-(frame->end_of_frame?duration:0);
+}
+dw_image_frame *dw_image_frame_copy_timed_le16(const void *data,size_t length,
+    size_t stride,unsigned width,unsigned height,unsigned bit_depth,
+    double timestamp,int end_of_frame) {
     if(!data || !width || !height || !bit_depth || bit_depth>16) {errno=EINVAL;return NULL;}
     size_t count,row_bytes,prefix,needed,pixel_bytes,total;
     if(multiply(width,height,&count) || multiply(width,2,&row_bytes)) {errno=EOVERFLOW;return NULL;}
@@ -33,6 +45,7 @@ dw_image_frame *dw_image_frame_copy_le16(const void *data,size_t length,
     dw_image_frame *frame=malloc(total);
     if(!frame) {errno=ENOMEM;return NULL;}
     atomic_init(&frame->references,1);
+    frame->timestamp=timestamp;frame->end_of_frame=end_of_frame;
     frame->width=width;frame->height=height;frame->bit_depth=bit_depth;frame->count=count;
     const uint8_t *bytes=data;
     unsigned maximum=(1u<<bit_depth)-1u;

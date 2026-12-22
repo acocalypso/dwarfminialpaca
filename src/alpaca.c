@@ -47,6 +47,14 @@ static double utc_now(const dw_native *s,double now) {
     if(s->utc_set)return s->utc_reference+fmax(0,now-s->utc_monotonic);
     return s->backend==DW_BACKEND_SIMULATED?(double)time(NULL):NAN;
 }
+static void record_start(dw_native *s,double start) {
+    /* Use the UTC mapping at admission even if the client changes it during
+     * capture. Never date a frame from before the request or invent UTC. */
+    double elapsed=start-s->exposure_start;
+    if(!isfinite(elapsed) || elapsed<0 ||
+       dw_utc_format(s->exposure_start_utc+elapsed,s->last_start))s->last_start[0]=0;
+    else s->last_start[23]=0; /* FITS UTC, keep milliseconds and omit Z. */
+}
 static void clear_image(dw_native *s) {
     dw_image_frame_release(s->last_image.frame);s->last_image.frame=NULL;
 }
@@ -83,7 +91,7 @@ void dw_native_update(dw_native *s,double now) {
     if(s->filter_end && now>=s->filter_end) {s->filter_position=s->filter_target;s->filter_end=0;}
     if(s->exposing && !s->external_capture && now-s->exposure_start>=s->exposure_duration) {
         s->exposing=0;s->ready=1;s->last_duration=s->exposure_duration;
-        memcpy(s->last_start,s->exposure_start_utc,sizeof s->last_start);
+        record_start(s,s->exposure_start);
     }
 }
 void dw_native_destroy(dw_native *s) {if(s) clear_image(s);}
@@ -263,13 +271,12 @@ dynamic:
         s->last_image=(dw_sim_image){.width=s->num_x,.height=s->num_y,.start_x=s->start_x,.start_y=s->start_y,
             .bin_x=s->bin_x,.bin_y=s->bin_y,.gain=s->gain,.light=light,.duration=duration};
         s->exposing=1;s->ready=0;s->light=light;s->exposure_start=now;s->exposure_duration=duration;
-        if(dw_utc_format(utc_now(s,now),s->exposure_start_utc))s->exposure_start_utc[0]=0;
-        else s->exposure_start_utc[19]=0;
+        s->exposure_start_utc=utc_now(s,now);
     } else if(!strcmp(m,"abortexposure")) {s->exposing=0;s->ready=0;s->capture_failed=0;next_exposure(s);clear_image(s);}
     else if(!strcmp(m,"stopexposure")) {
         if(s->external_capture) fail(r,DW_NOT_IMPLEMENTED,"Capture backend cannot stop with a partial image");
         else if(s->exposing) {s->exposing=0;s->ready=1;s->last_duration=fmax(.001,now-s->exposure_start);s->last_image.duration=s->last_duration;
-            memcpy(s->last_start,s->exposure_start_utc,sizeof s->last_start);}
+            record_start(s,s->exposure_start);}
     } else if(!strcmp(m,"readoutmode")) {int v;(void)integer(q,"ReadoutMode",0,0,&v,r);}
     else fail(r,DW_NOT_IMPLEMENTED,"Camera member not implemented");
 }
@@ -504,7 +511,7 @@ int dw_native_complete_image(dw_native *s,uint64_t generation,dw_image_frame *fr
        (int64_t)image->start_y+image->height>dw_image_frame_height(frame)) {errno=ERANGE;return -1;}
     dw_image_frame *owned=dw_image_frame_retain(frame);if(!owned) return -1;
     clear_image(s);image->frame=owned;image->duration=duration;
-    memcpy(s->last_start,s->exposure_start_utc,sizeof s->last_start);
+    record_start(s,dw_image_frame_start(frame,duration));
     s->last_duration=duration;s->ready=1;s->exposing=0;s->capture_failed=0;return 0;
 }
 int dw_native_fail_image(dw_native *s,uint64_t generation) {

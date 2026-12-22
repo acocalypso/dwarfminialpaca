@@ -18,6 +18,13 @@ typedef struct dw_image_frame dw_image_frame;
 dw_image_frame *dw_image_frame_copy_le16(const void *data, size_t length,
     size_t stride, unsigned width, unsigned height, unsigned bit_depth);
 
+/* Optional immutable CLOCK_MONOTONIC metadata, in seconds. EOF timestamps
+ * yield an estimate of integration start using the reported duration. */
+dw_image_frame *dw_image_frame_copy_timed_le16(const void *data,size_t length,
+    size_t stride,unsigned width,unsigned height,unsigned bit_depth,
+    double timestamp,int end_of_frame);
+double dw_image_frame_start(const dw_image_frame *frame,double duration);
+
 /* Retain requires an already live reference, or external synchronization that
  * keeps one alive. It cannot resurrect an unowned pointer during final release.
  * NULL is accepted. Retain returns NULL/EOVERFLOW on reference-count overflow.
