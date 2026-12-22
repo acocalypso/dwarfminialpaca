@@ -113,7 +113,13 @@ directions. Neither option supplies absolute encoder calibration.
 Clients can set UTCDate, SiteLatitude, SiteLongitude and SiteElevation. UTC is an
 ISO8601 timestamp ending in Z. `--site-settings /absolute/path` enables persistent
 site settings. Optional `--time-server NUMERIC_IP` updates application UTC without
-changing the Linux clock.
+changing the Linux clock. Until a client sets UTCDate or a time server supplies
+UTC, the hardware backend returns ValueNotSet (1026, 0x402) for UTCDate and
+SiderealTime. Horizontal coordinates also require site and pointing information.
+Both cameras can expose without UTC. LastExposureStartTime then returns
+ValueNotSet for that image, even if UTC is supplied later. LastExposureDuration
+and image download remain available. A new exposure uses the shared mount clock.
+Simulation uses the host clock until UTC is supplied explicitly.
 
 ### First pointing reference in NINA
 

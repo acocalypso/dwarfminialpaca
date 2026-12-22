@@ -44,7 +44,8 @@ static int boolean(const dw_alpaca_request *q,const char *key,int *out,dw_alpaca
 }
 static double wrap(double x,double period) {x=fmod(x,period);return x<0?x+period:x;}
 static double utc_now(const dw_native *s,double now) {
-    return s->utc_set?s->utc_reference+fmax(0,now-s->utc_monotonic):(double)time(NULL);
+    if(s->utc_set)return s->utc_reference+fmax(0,now-s->utc_monotonic);
+    return s->backend==DW_BACKEND_SIMULATED?(double)time(NULL):NAN;
 }
 static void clear_image(dw_native *s) {
     dw_image_frame_release(s->last_image.frame);s->last_image.frame=NULL;
@@ -236,7 +237,11 @@ dynamic:
         else if(!strcmp(m,"camerastate")) value(r,"%d",s->capture_failed?5:s->exposing?2:0);
         else if(!strcmp(m,"percentcompleted")) value(r,"%d",s->exposing?(int)fmin(99,100*(now-s->exposure_start)/s->exposure_duration):s->ready?100:0);
         else if(!strcmp(m,"lastexposureduration")) {if(s->last_duration<=0) fail(r,DW_INVALID_OPERATION,"No completed exposure");else value(r,"%.12g",s->last_duration);}
-        else if(!strcmp(m,"lastexposurestarttime")) {if(s->last_duration<=0) fail(r,DW_INVALID_OPERATION,"No completed exposure");else value(r,"\"%s\"",s->last_start);}
+        else if(!strcmp(m,"lastexposurestarttime")) {
+            if(s->last_duration<=0) fail(r,DW_INVALID_OPERATION,"No completed exposure");
+            else if(!s->last_start[0]) fail(r,DW_VALUE_NOT_SET,"UTC was unavailable at exposure start");
+            else value(r,"\"%s\"",s->last_start);
+        }
         else if(!strcmp(m,"imagearray")) {
             if(!s->ready) fail(r,DW_INVALID_OPERATION,"Image is not ready");
             else if(s->last_image.frame && !dw_image_frame_retain(s->last_image.frame)) fail(r,DW_INVALID_OPERATION,"Image reference capacity exceeded");
@@ -325,6 +330,11 @@ static void telescope(dw_native *s,const dw_alpaca_request *q,dw_alpaca_reply *r
         double utc;
         if(dw_utc_parse(param(q,"UTCDate"),&utc))fail(r,DW_INVALID_VALUE,"UTCDate must be a valid UTC ISO8601 timestamp ending in Z");
         else {s->utc_reference=utc;s->utc_monotonic=now;s->utc_set=1;}
+        return;
+    }
+    if(!q->put && (!strcmp(m,"utcdate") || !strcmp(m,"siderealtime") ||
+                   !strcmp(m,"altitude") || !strcmp(m,"azimuth")) && !isfinite(utc_now(s,now))) {
+        fail(r,DW_VALUE_NOT_SET,"Mount UTC is unset. Set UTCDate or configure a time server");
         return;
     }
     if(!strcmp(m,"guideraterightascension") || !strcmp(m,"guideratedeclination")) {

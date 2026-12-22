@@ -3,7 +3,10 @@ import contextlib
 import http.client
 import json
 import socket
+import struct
 import subprocess
+import time
+from datetime import datetime
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -90,3 +93,29 @@ class HttpTests(unittest.TestCase):
                     self.assertTrue(reply["Value"])
 
             list(pool.map(poll, range(16)))
+
+    def test_clock(self):
+        def utc():
+            result = api(address, "telescope/0/utcdate")
+            return datetime.fromisoformat(result["Value"].replace("Z", "+00:00")).timestamp()
+
+        with socket.socket(type=socket.SOCK_DGRAM) as ntp:
+            ntp.bind((HOST, 0))
+            ntp.settimeout(3)
+            with server("--time-server", HOST, "--time-port", str(ntp.getsockname()[1])) as (address, _):
+                self.assertFalse(api(address, "telescope/0/connected", "Connected=true")["ErrorNumber"])
+                self.assertAlmostEqual(utc(), time.time(), delta=2)
+                packet, peer = ntp.recvfrom(48)
+                stamp = struct.pack(">II", 1700000000 + 2208988800, 0)
+                ntp.sendto(bytes([0x24, 1]) + bytes(22) + packet[40:] + stamp*2, peer)
+                for _ in range(50):
+                    if abs(utc()-1700000000) < 2:
+                        break
+                    time.sleep(.01)
+                self.assertAlmostEqual(utc(), 1700000000, delta=2)
+                reply = api(address, "telescope/0/utcdate", "UTCDate=2025-01-01T00:00:00Z")
+                self.assertFalse(reply["ErrorNumber"])
+                start = utc()
+                self.assertAlmostEqual(start, 1735689600, delta=1)
+                time.sleep(.1)
+                self.assertGreater(utc(), start)
