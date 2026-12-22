@@ -45,6 +45,13 @@ owner() {
         busybox grep -Eqx '/userdata/openmini/modes-[0-9a-f]+/manager\.sh' || return 1
     owner_pid=$pid
 }
+# Mini BusyBox has no rmdir applet. Keep unexpected state for inspection.
+remove_empty_state() {
+    local entries
+    [ -d "$state" ] && [ ! -L "$state" ] || return 1
+    entries=$(ls -A "$state") || return 1
+    [ -z "$entries" ] && rm -r "$state"
+}
 case "${1:-}" in
 start)
     [ "$(id -u)" = 0 ] || exit 1
@@ -53,7 +60,7 @@ start)
         # A recorded owner that is no longer alive cannot be signalled, so its
         # private state is removed. Live unknown processes are never touched.
         [ -d "$state" ] && [ ! -L "$state" ] || exit 1
-        rm -f "$state/owner" "$state/web.log" && rmdir "$state" || exit 1
+        rm -f "$state/owner" "$state/web.log" && remove_empty_state || exit 1
     fi
     busybox setsid sh "$self" run </dev/null >/dev/null 2>&1 &
     exit 0;;
@@ -200,7 +207,7 @@ finish() {
     fi
     [ -z "$web_pid" ] || wait "$web_pid" 2>/dev/null
     rm -f "$control/diagnostics" "$state/owner" "$state/web.log"
-    rmdir "$state" 2>/dev/null
+    remove_empty_state 2>/dev/null
     exit 0
 }
 trap finish HUP INT TERM

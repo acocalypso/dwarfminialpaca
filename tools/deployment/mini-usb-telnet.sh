@@ -13,6 +13,13 @@ owner() {
     [ "$pid" -gt 1 ] && alive "$pid" && [ "$(stamp "$pid")" = "$born" ] || return 1
     busybox tr '\000' '\n' <"/proc/$pid/cmdline" | busybox grep -Fxq "$self"
 }
+# Mini BusyBox has no rmdir applet. Keep unexpected state for inspection.
+remove_empty_state() {
+    local entries
+    [ -d "$state" ] && [ ! -L "$state" ] || return 1
+    entries=$(ls -A "$state") || return 1
+    [ -z "$entries" ] && rm -r "$state"
+}
 case "${1:-}" in
 start)
     owner && exit 0
@@ -42,7 +49,7 @@ finish() {
         wait "$child" 2>/dev/null || :
     fi
     rm -f "$state/owner"
-    rmdir "$state"
+    remove_empty_state
     exit 0
 }
 trap finish HUP INT TERM

@@ -416,6 +416,31 @@ sh /etc/init.d/S20openmini-manager stop; echo manager_rc=$?
         self.assertKey(r, 'manager_rc', '0')
         self.assertKey(r, 'manager', 'no')
 
+    def test_manager_restart_without_rmdir(self):
+        self.install()
+        r = self.run_box('''
+printf '#!/bin/sh\\nexit 127\\n' >/opt/shim/rmdir
+chmod 755 /opt/shim/rmdir
+manager=/etc/init.d/S20openmini-manager
+mkdir /tmp/openmini-manager
+touch /tmp/openmini-manager/.unexpected
+sh "$manager" start; echo refused=$?
+[ -f /tmp/openmini-manager/.unexpected ] && echo preserved=yes
+rm /tmp/openmini-manager/.unexpected
+sh "$manager" start
+waitfor '[ -s /tmp/openmini-control/diagnostics ]'
+sh "$manager" stop; echo stopped=$?
+[ ! -e /tmp/openmini-manager ] && echo released=yes
+sh "$manager" start
+waitfor '[ -s /tmp/openmini-control/diagnostics ]'
+echo restarted=$(diag controller)
+''')
+        self.assertKey(r, 'refused', '1')
+        self.assertKey(r, 'preserved', 'yes')
+        self.assertKey(r, 'stopped', '0')
+        self.assertKey(r, 'released', 'yes')
+        self.assertKey(r, 'restarted', 'stopped')
+
     def test_manager_never_starts_an_application(self):
         self.install()
         r = self.run_box('''
