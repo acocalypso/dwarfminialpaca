@@ -40,6 +40,9 @@ struct dw_mini_motor {
 enum { MANUAL, GOTO, TRACK, GUIDE };
 static const double quantum=0.0000703125;
 static const double maximum_rate=18.0;
+/* A tracking correction may request at most one 100 ms interval at the
+ * fine-step rate (~2 deg/s). A discontinuity requires a fresh sync. */
+static const double max_tracking_step=0.2;
 static double segment_quantum(const motor_protocol_run_fields *segment) {
     return ldexp(quantum,segment->control>>1);
 }
@@ -322,7 +325,10 @@ int dw_mini_motor_service(dw_mini_motor *m) {
         if(!m->owned[a])continue;
         int fault=m->fault[a],active=0;
         double age=moment(m)-m->last_contact[a];
-        if(fault || (m->goto_failed && (m->kind[a]==GOTO || m->kind[a]==GUIDE)) || (m->kind[a]==MANUAL && (!isfinite(age) || age<0 || age>=3.0 || !m->requested[a])) ||
+        int expired=m->kind[a]==MANUAL && (!isfinite(age) || age<0 || age>=3.0);
+        /* Never chase the pre-manual sky target after losing contact. */
+        if(expired)m->tracking=0;
+        if(fault || expired || (m->goto_failed && (m->kind[a]==GOTO || m->kind[a]==GUIDE)) || (m->kind[a]==MANUAL && !m->requested[a]) ||
            (m->kind[a]==GOTO && moment(m)>m->goto_deadline) ||
            (m->kind[a]==GUIDE && moment(m)>m->guide_deadline)) {
             if(m->kind[a]==GOTO || m->kind[a]==GUIDE) {m->goto_failed=1;m->tracking=0;}
@@ -406,8 +412,13 @@ int dw_mini_motor_service(dw_mini_motor *m) {
        !(m->owned[0] && m->kind[0]==MANUAL) && !(m->owned[1] && m->kind[1]==MANUAL)) {
         double lat,lon,utc,alt,az,t[2];
         if(sky(m,&lat,&lon,&utc) || sky_axes(m,m->hold_ra,m->hold_dec,lat,lon,utc,&alt,&az) ||
-           dw_mount_model_target(&m->model,alt,az,t)) {
-            m->tracking=0;m->goto_failed=1;
+           dw_mount_model_target(&m->model,alt,az,t) ||
+           fabs(t[0]-m->model.position[0])>max_tracking_step ||
+           fabs(t[1]-m->model.position[1])>max_tracking_step) {
+            /* Validate both axes before sending either command. UTC or site
+             * updates can change the projected target between service ticks. */
+            m->tracking=0;m->goto_failed=1;m->model.referenced=0;
+            tracking_log(m,"unsafe AltAz tracking correction");
             for(unsigned a=0;a<2;++a)if(m->owned[a] && m->kind[a]==TRACK)(void)stop_axis(m,a);
         } else for(unsigned a=0;a<2;++a)if(!m->owned[a]) {
             double delta=t[a]-m->model.position[a];
@@ -444,6 +455,7 @@ static int disconnect_device(void *v,int device) {
     if(index && m->opened && stop_focus(m))return -1;
     if(!index && m->opened) {
         m->tracking=0;m->goto_active=0;m->guiding=0;
+        m->model.referenced=0; /* The focuser may keep the UART open. */
         tracking_log(m,"disconnect");
         int a=0,b=0;
         if(m->owned[0])a=stop_axis(m,0);
@@ -677,6 +689,15 @@ static int guide_request(dw_mini_motor *m,const dw_alpaca_request *q,dw_alpaca_r
     return 1;
 }
 
+static void abort_motion(dw_mini_motor *m,dw_alpaca_reply *r) {
+    m->goto_active=0;m->guiding=0;
+    int a=stop_axis(m,0),b=stop_axis(m,1);
+    if(a || b) {m->goto_failed=1;m->tracking=0;fail(r,DW_HARDWARE_UNAVAILABLE,"Mount halt could not be verified");}
+    else {
+        m->goto_failed=0;polar_anchor(m);
+        if(m->tracking && !m->model.polar && equatorial(m,&m->hold_ra,&m->hold_dec))m->tracking=0;
+    }
+}
 static void request_device_inner(void *v,const dw_alpaca_request *q,dw_alpaca_reply *r) {
     dw_mini_motor *m=v;const char *member=q->member;int focus=q->device==DW_FOCUSER;
     const char *client_text=param(q,"ClientID");
@@ -777,13 +798,7 @@ static void request_device_inner(void *v,const dw_alpaca_request *q,dw_alpaca_re
         if(!m->goto_active && !m->guiding && !m->requested[0] && !m->requested[1] &&
            !m->goto_failed && !m->fault[0] && !m->fault[1] &&
            (!m->owned[0] || m->kind[0]==TRACK) && (!m->owned[1] || m->kind[1]==TRACK))return;
-        m->goto_active=0;m->guiding=0;
-        int a=stop_axis(m,0),b=stop_axis(m,1);
-        if(a || b) {m->goto_failed=1;m->tracking=0;fail(r,DW_HARDWARE_UNAVAILABLE,"Mount halt could not be verified");}
-        else {
-            m->goto_failed=0;polar_anchor(m);
-            if(m->tracking && !m->model.polar && equatorial(m,&m->hold_ra,&m->hold_dec))m->tracking=0;
-        }
+        abort_motion(m,r);
         return;
     }
     if(q->put && !strcmp(member,"moveaxis")) {
@@ -792,6 +807,9 @@ static void request_device_inner(void *v,const dw_alpaca_request *q,dw_alpaca_re
         if(axis(q,&a,r) || number(q,"Rate",-maximum_rate,maximum_rate,&rate,r))return;
         if(a==2) {fail(r,DW_NOT_IMPLEMENTED,"No tertiary axis");return;}
         if(rate==0) {
+            /* A single-axis halt leaves the GoTo residual active. Cancel the
+             * coordinated move before reporting a successful stop. */
+            if(m->goto_active) {abort_motion(m,r);return;}
             if(stop_axis(m,a))fail(r,DW_HARDWARE_UNAVAILABLE,"Mount halt could not be verified");
             else if(m->model.polar) {if(a==0)polar_anchor(m);}
             else if(m->tracking && equatorial(m,&m->hold_ra,&m->hold_dec))m->tracking=0;

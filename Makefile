@@ -34,5 +34,11 @@ test-clock: $(BUILD_DIR)/test-clock
 	./$(BUILD_DIR)/test-clock
 $(BUILD_DIR)/test-clock: tests/test_clock.c $(TEST_COMMON) $(HEADERS) | $(BUILD_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) tests/test_clock.c $(TEST_COMMON) $(LDLIBS) -o $@
+.PHONY: test-mount
+MOUNT_TEST_SOURCES = tests/test_mount.c $(TEST_COMMON) src/mini_motor.c src/mount_model.c $(MOTOR_SOURCES)
+test-mount: $(BUILD_DIR)/test-mount
+	./$(BUILD_DIR)/test-mount
+$(BUILD_DIR)/test-mount: $(MOUNT_TEST_SOURCES) $(HEADERS) | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(MOUNT_TEST_SOURCES) $(LDLIBS) -o $@
 clean:
 	rm -rf build
