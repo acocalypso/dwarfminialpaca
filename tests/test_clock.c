@@ -26,8 +26,9 @@ int main(void) {
     c.native.wide_camera_available=1;
     c.native.connected[DW_TELESCOPE]=1;
     c.native.connected[DW_CAMERA]=wide.native.connected[DW_CAMERA]=1;
-    const char *members[]={"utcdate","siderealtime","altitude","azimuth"};
-    for(unsigned i=0;i<4;i++)
+    assert(call(&c,DW_TELESCOPE,0,"utcdate").error==DW_INVALID_OPERATION);
+    const char *members[]={"siderealtime","altitude","azimuth"};
+    for(unsigned i=0;i<3;i++)
         assert(call(&c,DW_TELESCOPE,0,members[i]).error==DW_VALUE_NOT_SET);
     for(unsigned pass=0;pass<2;pass++) {
         for(unsigned n=0;n<2;n++)

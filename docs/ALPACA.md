@@ -65,6 +65,16 @@ offsets are not supported, so both corresponding `CanSet` properties remain
 false and writes return NotImplemented. Manual direction controls use `MoveAxis`
 and `AxisRates`, independently of these tracking offsets. Manual start/stop
 requests log their axis, rate, client and result for troubleshooting.
+During a GoTo, MoveAxis with rate zero cancels the coordinated move on both
+axes. Manual motion times out after three seconds without contact from the
+controlling client. On timeout tracking is disabled to prevent a return to the
+previous target. Polling Slewing from that client counts as contact. Always
+send a zero rate to end manual movement normally.
+
+Alt/Az tracking stops and clears the pointing reference if either axis needs
+more than 0.2 degrees of correction in one step, for example after a clock or
+site change or near the zenith. Check the time and site, then sync again.
+
 Manual AxisRates exposes 0.000140625?18 degrees/second. Larger coordinate
 slews request 18 degrees/second, using coarser microsteps to stay within the MCU
 pulse-frequency range; a final fine-step correction preserves pointing
@@ -114,8 +124,10 @@ Clients can set UTCDate, SiteLatitude, SiteLongitude and SiteElevation. UTC is a
 ISO8601 timestamp ending in Z. `--site-settings /absolute/path` enables persistent
 site settings. Optional `--time-server NUMERIC_IP` updates application UTC without
 changing the Linux clock. Until a client sets UTCDate or a time server supplies
-UTC, the hardware backend returns ValueNotSet (1026, 0x402) for UTCDate and
-SiderealTime. Horizontal coordinates also require site and pointing information.
+UTC, reading [UTCDate](https://ascom-standards.org/newdocs/telescope.html#Telescope.UTCDate)
+on a connected hardware mount returns InvalidOperation (1035, 0x40B). This
+allows NINA to initialize the clock on connection. SiderealTime returns
+ValueNotSet (1026, 0x402) until UTC is available. Horizontal coordinates also require site and pointing information.
 Both cameras can expose without UTC. LastExposureStartTime then returns
 ValueNotSet for that image, even if UTC is supplied later. LastExposureDuration
 and image download remain available. A new exposure uses the shared mount clock.

@@ -334,7 +334,10 @@ static void telescope(dw_native *s,const dw_alpaca_request *q,dw_alpaca_reply *r
     }
     if(!q->put && (!strcmp(m,"utcdate") || !strcmp(m,"siderealtime") ||
                    !strcmp(m,"altitude") || !strcmp(m,"azimuth")) && !isfinite(utc_now(s,now))) {
-        fail(r,DW_VALUE_NOT_SET,"Mount UTC is unset. Set UTCDate or configure a time server");
+        /* ASCOM Telescope.UTCDate requires InvalidOperation before the first
+         * write. Clients including NINA use this signal to initialize UTC. */
+        fail(r,!strcmp(m,"utcdate")?DW_INVALID_OPERATION:DW_VALUE_NOT_SET,
+             "Mount UTC is unset. Set UTCDate or configure a time server");
         return;
     }
     if(!strcmp(m,"guideraterightascension") || !strcmp(m,"guideratedeclination")) {
