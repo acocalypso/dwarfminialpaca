@@ -63,8 +63,8 @@ jobs:
         run: |
           sudo apt-get install -y --no-install-recommends gcc make python3
           python3 tools/firmware_baselines.py list
-          make test-filter
-          (cd tests && python3 -m unittest -v test_registry test_recover)
+          make all test-filter test-clock
+          (cd tests && python3 -m unittest -v test_registry test_recover test_http)
 
       - name: Official Mini firmware (every installer baseline in the registry)
         run: |

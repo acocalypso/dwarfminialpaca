@@ -4,7 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
-#define DW_VERSION "0.1.0-dev"
+#define DW_VERSION "0.2.2"
 /* Physical availability is established by registered native providers. */
 typedef enum { DW_BACKEND_UNAVAILABLE, DW_BACKEND_SIMULATED } dw_backend;
 /* Coordinates in degrees, longitude positive east. UTC is Unix seconds.
