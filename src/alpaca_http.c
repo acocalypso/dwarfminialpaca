@@ -12,11 +12,10 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/socket.h>
-#include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
 
-typedef struct {dw_controller *controller;pthread_mutex_t mutex;unsigned clients;} native_server;
+typedef struct {dw_controller *controller;int done;} native_server;
 typedef struct {native_server *server;int fd;} native_client;
 static uint64_t io_milliseconds(void) {
     struct timespec t;
@@ -99,8 +98,9 @@ static int request(int fd,dw_alpaca_request *q,int *format) {
     char accept[1024]={0};size_t accept_used=0;int seen_accept=0;
     memset(q,0,sizeof(*q));*format=DW_IMAGE_JSON;
     uint64_t deadline=io_deadline(5000);if(!deadline)return -1;
+    uint64_t first=io_deadline(1000);
     while(used<sizeof(header)-1) {
-        if(read_exact(fd,header+used,1,deadline) || !header[used]) return -1;
+        if(read_exact(fd,header+used,1,used?deadline:first) || !header[used]) return -1;
         ++used;if(used>=4 && !memcmp(header+used-4,"\r\n\r\n",4)) break;
     }
     if(used<4 || memcmp(header+used-4,"\r\n\r\n",4)) return -1;
@@ -233,28 +233,52 @@ static void *worker(void *arg) {
         dw_alpaca_reply_release(&r);
     }
     shutdown(c->fd,SHUT_WR);close(c->fd);
-    pthread_mutex_lock(&c->server->mutex);--c->server->clients;pthread_mutex_unlock(&c->server->mutex);
-    free(c);return NULL;
+    int done=c->server->done;
+    free(c);
+    while(write(done,".",1)<0 && errno==EINTR) {}
+    return NULL;
+}
+static void unavailable(int fd) {
+    static const char response[]="HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    (void)send(fd,response,sizeof(response)-1,MSG_DONTWAIT);
+    shutdown(fd,SHUT_WR);
+    close(fd);
 }
 static int listener(const char *address,unsigned port,int type) {
     struct sockaddr_in addr={.sin_family=AF_INET,.sin_port=htons((uint16_t)port)};
     if(inet_pton(AF_INET,address,&addr.sin_addr)!=1) {errno=EINVAL;return -1;}
     int fd=socket(AF_INET,type,0);if(fd<0) return -1;
     int reuse=1;if(type==SOCK_STREAM) setsockopt(fd,SOL_SOCKET,SO_REUSEADDR,&reuse,sizeof(reuse));
-    if(bind(fd,(struct sockaddr *)&addr,sizeof(addr)) || (type==SOCK_STREAM && listen(fd,8))) {close(fd);return -1;}
+    if(bind(fd,(struct sockaddr *)&addr,sizeof(addr)) || (type==SOCK_STREAM && listen(fd,32))) {close(fd);return -1;}
     return fd;
 }
 int dw_alpaca_serve(const char *address,unsigned port,unsigned discovery_port,dw_controller *controller) {
-    native_server s={.controller=controller,.mutex=PTHREAD_MUTEX_INITIALIZER};
+    enum { MAX_CLIENTS=8 };
     signal(SIGPIPE,SIG_IGN);
     int tcp=listener(address,port,SOCK_STREAM);if(tcp<0) return -1;
     int udp=discovery_port?listener(address,discovery_port,SOCK_DGRAM):-1;
     if(discovery_port && udp<0) {close(tcp);return -1;}
     dw_native initial;dw_controller_snapshot(controller,&initial);
     fprintf(stderr,"Native Alpaca %s on %s:%u; discovery=%u; backend=%s\n",DW_VERSION,address,port,discovery_port,initial.backend==DW_BACKEND_SIMULATED?"SIMULATED":"UNAVAILABLE");
-    struct pollfd fds[2]={{tcp,POLLIN,0},{udp,POLLIN,0}};
+    int done[2];
+    if(pipe(done))goto cleanup;
+    native_server s={.controller=controller,.done=done[1]};
+    pthread_attr_t attr;
+    if(pthread_attr_init(&attr))goto close_pipe;
+    if(pthread_attr_setstacksize(&attr,256*1024) ||
+       pthread_attr_setdetachstate(&attr,PTHREAD_CREATE_DETACHED))goto destroy_attr;
+    /* Only the listener counts slots. Each worker returns one byte after
+     * its last use of s. At most MAX_CLIENTS bytes can be outstanding. */
+    unsigned clients=0;
+    struct pollfd fds[3]={{tcp,POLLIN,0},{udp,POLLIN,0},{done[0],POLLIN,0}};
     for(;;) {
-        int status=poll(fds,2,-1);if(status<0) {if(errno==EINTR) continue;break;}
+        fds[0].fd=clients<MAX_CLIENTS?tcp:-1;
+        int status=poll(fds,3,-1);if(status<0) {if(errno==EINTR) continue;break;}
+        if(fds[2].revents&POLLIN) {
+            char completed[MAX_CLIENTS];
+            ssize_t n=read(done[0],completed,sizeof(completed));
+            if(n>0)clients-=(unsigned)n;
+        }
         if(fds[1].revents&POLLIN) {
             char buf[64];struct sockaddr_in peer;socklen_t len=sizeof(peer);
             ssize_t n=recvfrom(udp,buf,sizeof(buf),0,(struct sockaddr *)&peer,&len);
@@ -268,20 +292,24 @@ int dw_alpaca_serve(const char *address,unsigned port,unsigned discovery_port,dw
         /* Bound queued output on the memory-limited Mini. Linux accounts twice
          * this requested value; avoid multi-megabyte autotuned queues per client. */
         int send_buffer=64*1024;
-        if(setsockopt(fd,SOL_SOCKET,SO_SNDBUF,&send_buffer,sizeof(send_buffer))) {close(fd);continue;}
-        struct timeval timeout={.tv_sec=5};setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof(timeout));setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&timeout,sizeof(timeout));
-        native_client *c=malloc(sizeof(*c));if(!c) {close(fd);continue;}
-        pthread_mutex_lock(&s.mutex);
-        if(s.clients>=8) {pthread_mutex_unlock(&s.mutex);free(c);close(fd);continue;}
-        ++s.clients;pthread_mutex_unlock(&s.mutex);*c=(native_client){&s,fd};
-        pthread_attr_t attr;pthread_attr_init(&attr);pthread_attr_setstacksize(&attr,256*1024);
-        pthread_t thread;int error=pthread_create(&thread,&attr,worker,c);pthread_attr_destroy(&attr);
-        if(!error) pthread_detach(thread);
-        else {close(fd);free(c);pthread_mutex_lock(&s.mutex);--s.clients;pthread_mutex_unlock(&s.mutex);}
+        if(setsockopt(fd,SOL_SOCKET,SO_SNDBUF,&send_buffer,sizeof(send_buffer))) {unavailable(fd);continue;}
+        native_client *c=malloc(sizeof(*c));if(!c) {unavailable(fd);continue;}
+        *c=(native_client){&s,fd};
+        pthread_t thread;
+        if(pthread_create(&thread,&attr,worker,c)) {free(c);unavailable(fd);continue;}
+        ++clients;
     }
-    close(tcp);if(udp>=0) close(udp);
-    for(;;) {pthread_mutex_lock(&s.mutex);unsigned n=s.clients;pthread_mutex_unlock(&s.mutex);if(!n) break;struct timespec t={.tv_nsec=100000000};nanosleep(&t,NULL);}
-    pthread_mutex_destroy(&s.mutex);return -1;
+    while(clients) {
+        char byte;
+        if(read(done[0],&byte,1)==1)--clients;
+    }
+destroy_attr:
+    pthread_attr_destroy(&attr);
+close_pipe:
+    close(done[0]);close(done[1]);
+cleanup:
+    close(tcp);if(udp>=0)close(udp);
+    return -1;
 }
 int dw_alpaca_server(const char *address,unsigned port,unsigned discovery_port,dw_backend backend) {
     dw_controller controller;if(dw_controller_init(&controller,backend)) return -1;
