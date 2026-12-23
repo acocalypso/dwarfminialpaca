@@ -8,7 +8,7 @@
  * No UART is opened, and no background motor thread is created. */
 typedef struct {
     dw_controller *c;
-    int closes,runs,busy[4];
+    int stop_fail,closes,runs,busy[4];
     motor_protocol_run_fields run;
     double clock;
     dw_mini_motor *model_motor;
@@ -34,6 +34,7 @@ static int run(void *v,const motor_protocol_run_fields *r) {
 }
 static int stop(void *v,unsigned motor) {
     fixture *f=v;outside(f);
+    if(f->stop_fail)return -1;
     if(f->busy[motor]) {
         motor_protocol_event e={.tag='D',.has_motor=1,.motor_id=(uint8_t)motor,.value=0};
         dw_mini_motor_feedback(f->model_motor,&e);
@@ -58,7 +59,7 @@ static dw_alpaca_reply coordinates(dw_controller *c,const char *member,double a,
     dw_alpaca_reply r;dw_controller_alpaca(c,&q,&r);return r;
 }
 
-enum { RECONNECT,STOP_GOTO,CLOCK_JUMP,SITE_JUMP,TIMEOUT,NORMAL_STOP,CASES };
+enum { RECONNECT,STOP_GOTO,CLOCK_JUMP,SITE_JUMP,TIMEOUT,NORMAL_STOP,FAILED_STOP,CASES };
 static void check_motion(int scenario) {
     dw_controller c;
     assert(!dw_controller_init(&c,DW_BACKEND_UNAVAILABLE));
@@ -75,7 +76,26 @@ static void check_motion(int scenario) {
     assert(!call(&c,DW_TELESCOPE,1,"utcdate","UTCDate","2026-10-27T17:47:00Z").error);
     assert(!coordinates(&c,"synctoaltaz",45,180).error);
 
-    if(scenario==RECONNECT) {
+    if(scenario==FAILED_STOP) {
+        assert(!call(&c,DW_TELESCOPE,1,"tracking","Tracking","true").error);
+        assert(!move(&c,0,"0.1").error);
+        f.clock=.1;
+        assert(!dw_mini_motor_service(m));
+        motor_protocol_event done={.tag='D',.has_motor=1,.motor_id=1,.value=f.run.count};
+        dw_mini_motor_feedback(m,&done);f.busy[1]=0;
+        assert(!dw_mini_motor_service(m));
+        f.stop_fail=1;
+        assert(move(&c,0,"0").error==DW_HARDWARE_UNAVAILABLE);
+        int runs=f.runs;
+        f.stop_fail=0;f.clock=.3;
+        assert(!dw_mini_motor_service(m));
+        assert(!strcmp(call(&c,DW_TELESCOPE,0,"tracking",NULL,NULL).value,"false"));
+        assert(f.runs==runs && !f.busy[1] && !f.busy[2]);
+        assert(move(&c,1,"0.1").error==DW_HARDWARE_UNAVAILABLE);
+        assert(call(&c,DW_TELESCOPE,1,"tracking","Tracking","true").error==DW_HARDWARE_UNAVAILABLE);
+        assert(!call(&c,DW_TELESCOPE,1,"abortslew",NULL,NULL).error);
+        assert(!coordinates(&c,"synctoaltaz",45,180).error);
+    } else if(scenario==RECONNECT) {
         assert(!call(&c,DW_FOCUSER,1,"connected","Connected","true").error);
         assert(!call(&c,DW_TELESCOPE,1,"connected","Connected","false").error);
         assert(!call(&c,DW_TELESCOPE,1,"connected","Connected","true").error);

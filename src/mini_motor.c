@@ -188,7 +188,7 @@ static int service_focus(dw_mini_motor *m) {
     }
     return 0;
 }
-static int stop_axis(dw_mini_motor *m,unsigned axis) {
+static int try_stop_axis(dw_mini_motor *m,unsigned axis) {
     m->requested[axis]=0;
     /* A failed write may already have changed hardware; retain ownership. */
     m->owned[axis]=1;
@@ -223,6 +223,15 @@ static int stop_axis(dw_mini_motor *m,unsigned axis) {
         struct timespec delay={0,10000000};nanosleep(&delay,NULL);
     } while(now()<deadline);
     errno=ETIMEDOUT;return -1;
+}
+static int stop_axis(dw_mini_motor *m,unsigned axis) {
+    if(!try_stop_axis(m,axis))return 0;
+    /* Keep ownership for watchdog retries. A retry cannot re-establish
+     * pointing or authorize a return to the previous tracking target. */
+    m->tracking=0;m->model.referenced=0;m->goto_failed=1;
+    m->fault[axis]=1;
+    m->requested[0]=m->requested[1]=0;
+    return -1;
 }
 static int sky(dw_mini_motor *m,double *lat,double *lon,double *utc) {
     pthread_mutex_lock(&m->controller->mutex);
@@ -506,7 +515,8 @@ static int point_request(dw_mini_motor *m,const dw_alpaca_request *q,dw_alpaca_r
             m->tracking=0;m->guiding=0;
             for(unsigned a=0;a<2;++a)if(m->owned[a] && (m->kind[a]==TRACK || m->kind[a]==GUIDE) && stop_axis(m,a))
                 {m->goto_failed=1;fail(r,DW_HARDWARE_UNAVAILABLE,"Tracking halt failed");}
-        } else if(m->tracking) { /* Already enabled; the tracking worker may own an axis. */ }
+        } else if(m->fault[0] || m->fault[1])fail(r,DW_HARDWARE_UNAVAILABLE,"Verify mount halt with AbortSlew before tracking");
+        else if(m->tracking) { /* Already enabled; the tracking worker may own an axis. */ }
         else if(m->owned[0] || m->owned[1])fail(r,DW_INVALID_OPERATION,"Stop movement before enabling tracking");
         else if(!m->model.polar && equatorial(m,&m->hold_ra,&m->hold_dec))fail(r,DW_VALUE_NOT_SET,"Tracking needs a synced reference and site/UTC");
         else {m->tracking=1;m->goto_failed=0;polar_anchor(m);}
