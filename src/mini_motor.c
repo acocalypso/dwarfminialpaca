@@ -188,6 +188,11 @@ static int service_focus(dw_mini_motor *m) {
     }
     return 0;
 }
+static void finish_slew(dw_mini_motor *m,int error,const char *message) {
+    dw_alpaca_reply *reply=m->controller->pending_slew;
+    if(reply && error)fail(reply,error,message);
+    m->controller->pending_slew=NULL;
+}
 static int try_stop_axis(dw_mini_motor *m,unsigned axis) {
     m->requested[axis]=0;
     /* A failed write may already have changed hardware; retain ownership. */
@@ -201,6 +206,7 @@ static int try_stop_axis(dw_mini_motor *m,unsigned axis) {
              * close/open after both stop writes permits halt verification;
              * never retry a movement command or touch the focus route. */
             if(!m->initialized || !m->session.desynchronized)return -1;
+            finish_slew(m,DW_HARDWARE_UNAVAILABLE,"Mount channel lost synchronization");
             m->model.referenced=0;m->tracking=0;m->goto_active=0;
             m->requested[0]=m->requested[1]=0;m->owned[0]=m->owned[1]=1;
             if(linux_stop(&m->session,1) || linux_stop(&m->session,2) ||
@@ -398,6 +404,8 @@ int dw_mini_motor_service(dw_mini_motor *m) {
         }
     }
     if(m->goto_active && !m->owned[0] && !m->owned[1])m->goto_active=0;
+    if(was_goto && (m->goto_failed || !m->goto_active))
+        finish_slew(m,m->goto_failed?DW_HARDWARE_UNAVAILABLE:0,"Slew failed or timed out");
     if(m->guiding && m->tracking && !m->goto_failed && !m->fault[0] && !m->fault[1] &&
        !m->owned[0] && !m->owned[1] && moment(m)>=m->guide_end && guide_stage(m)) {
         m->goto_failed=1;m->tracking=0;status=-1;
@@ -469,6 +477,7 @@ static int disconnect_device(void *v,int device) {
     dw_mini_motor *m=v;int index=device==DW_TELESCOPE?0:1;
     if(index && m->opened && stop_focus(m))return -1;
     if(!index && m->opened) {
+        finish_slew(m,DW_NOT_CONNECTED,"Mount disconnected during slew");
         m->tracking=0;m->goto_active=0;m->guiding=0;
         m->model.referenced=0; /* The focuser may keep the UART open. */
         tracking_log(m,"disconnect");
@@ -529,7 +538,8 @@ static int point_request(dw_mini_motor *m,const dw_alpaca_request *q,dw_alpaca_r
         return 1;
     }
     int sync=!strcmp(s,"synctoaltaz") || !strcmp(s,"synctocoordinates") || !strcmp(s,"synctotarget");
-    int slew=!strcmp(s,"slewtoaltazasync") || !strcmp(s,"slewtocoordinatesasync") || !strcmp(s,"slewtotargetasync");
+    int synchronous=!strcmp(s,"slewtoaltaz") || !strcmp(s,"slewtocoordinates") || !strcmp(s,"slewtotarget");
+    int slew=synchronous || !strcmp(s,"slewtoaltazasync") || !strcmp(s,"slewtocoordinatesasync") || !strcmp(s,"slewtotargetasync");
     if(!q->put || (!sync && !slew))return 0;
     if(m->guiding) {fail(r,DW_INVALID_OPERATION,"Abort pulse guiding before coordinate requests");return 1;}
     /* A coordinate request supersedes short tracking corrections. It must not
@@ -603,6 +613,7 @@ static int point_request(dw_mini_motor *m,const dw_alpaca_request *q,dw_alpaca_r
         fail(r,DW_HARDWARE_UNAVAILABLE,"Slew command failed; reference invalidated");break;
     }
     if(!m->owned[0] && !m->owned[1])m->goto_active=0;
+    else if(synchronous && !r->error)m->controller->pending_slew=r;
     return 1;
 }
 /* Independent RA/Dec pulse deadlines share a projected finite trajectory.
@@ -708,6 +719,8 @@ static int guide_request(dw_mini_motor *m,const dw_alpaca_request *q,dw_alpaca_r
 static void abort_motion(dw_mini_motor *m,dw_alpaca_reply *r) {
     m->goto_active=0;m->guiding=0;
     int a=stop_axis(m,0),b=stop_axis(m,1);
+    finish_slew(m,(a || b)?DW_HARDWARE_UNAVAILABLE:DW_INVALID_OPERATION,
+                (a || b)?"Mount halt could not be verified":"Slew aborted before reaching target");
     if(a || b) {m->goto_failed=1;m->tracking=0;fail(r,DW_HARDWARE_UNAVAILABLE,"Mount halt could not be verified");}
     else {
         m->goto_failed=0;polar_anchor(m);

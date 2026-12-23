@@ -62,6 +62,9 @@ typedef struct dw_controller {
     int site_store_enabled;
     dw_aux_provider aux[2]; /* telescope, focuser */
     int aux_cleanup_failed[2];
+    /* Under aux_mutex only. The mount may retain a synchronous reply
+     * until completion, abort or disconnect. Dispatch waits for release. */
+    dw_alpaca_reply *pending_slew;
     dw_camera_provider camera;
     int camera_cleanup_failed;
     int shutting_down; /* Reject new hardware requests while joining providers. */

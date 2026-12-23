@@ -98,7 +98,9 @@ operations return an explicit error.
 
 `AbortSlew` leaves idle tracking unchanged. Cancelling an active slew restores
 tracking at the stopped position when MCU completion feedback remains valid.
-A failed halt or uncertain position disables tracking and requires recovery;
+An interrupted synchronous slew reports InvalidOperation (0x40B) after a
+verified abort, even if a new slew starts immediately. A disconnect reports
+NotConnected. A failed halt or uncertain position disables tracking and requires recovery;
 use `Tracking=false` when you intend to stop sidereal tracking. Runtime logs
 record tracking changes and tracking/abort requests for troubleshooting.
 

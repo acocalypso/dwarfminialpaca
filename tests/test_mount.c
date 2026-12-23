@@ -59,7 +59,13 @@ static dw_alpaca_reply coordinates(dw_controller *c,const char *member,double a,
     dw_alpaca_reply r;dw_controller_alpaca(c,&q,&r);return r;
 }
 
-enum { RECONNECT,STOP_GOTO,CLOCK_JUMP,SITE_JUMP,TIMEOUT,NORMAL_STOP,FAILED_STOP,EQ_NORTH,EQ_SOUTH,EQ_STALL,CASES };
+typedef struct {dw_controller *c;dw_alpaca_reply reply;} slew_call;
+static void *slew_thread(void *v) {
+    slew_call *s=v;
+    s->reply=coordinates(s->c,"slewtoaltaz",45,180.01);
+    return NULL;
+}
+enum { RECONNECT,STOP_GOTO,CLOCK_JUMP,SITE_JUMP,TIMEOUT,NORMAL_STOP,FAILED_STOP,ABORT,ZERO,FINISH,DISCONNECT,DEADLINE,EQ_NORTH,EQ_SOUTH,EQ_STALL,CASES };
 static void check_motion(int scenario) {
     dw_controller c;
     assert(!dw_controller_init(&c,DW_BACKEND_UNAVAILABLE));
@@ -108,7 +114,35 @@ static void check_motion(int scenario) {
     }
     assert(!coordinates(&c,"synctoaltaz",45,180).error);
 
-    if(scenario==FAILED_STOP) {
+    if(scenario>=ABORT && scenario<=DEADLINE) {
+        slew_call s={.c=&c};
+        pthread_t thread;
+        assert(!pthread_create(&thread,NULL,slew_thread,&s));
+        for(int i=0;;i++) {
+            assert(i<500);
+            if(!strcmp(call(&c,DW_TELESCOPE,0,"slewing",NULL,NULL).value,"true"))break;
+            struct timespec delay={0,2000000};nanosleep(&delay,NULL);
+        }
+        int expected=DW_INVALID_OPERATION;
+        if(scenario==ABORT) {
+            assert(!call(&c,DW_TELESCOPE,1,"abortslew",NULL,NULL).error);
+            assert(!coordinates(&c,"slewtoaltazasync",45,181).error);
+        } else if(scenario==ZERO)assert(!move(&c,0,"0").error);
+        else if(scenario==DISCONNECT) {
+            assert(!call(&c,DW_TELESCOPE,1,"connected","Connected","false").error);
+            expected=DW_NOT_CONNECTED;
+        } else {
+            if(scenario==FINISH) {
+                motor_protocol_event done={.tag='D',.has_motor=1,.motor_id=1,.value=f.run.count};
+                dw_mini_motor_feedback(m,&done);f.busy[1]=0;
+                expected=0;
+            } else {f.clock=10;expected=DW_HARDWARE_UNAVAILABLE;}
+            assert(!dw_mini_motor_service(m));
+        }
+        assert(!pthread_join(thread,NULL));
+        assert(s.reply.error==expected);
+        if(scenario==ABORT)assert(f.busy[1]);
+    } else if(scenario==FAILED_STOP) {
         assert(!call(&c,DW_TELESCOPE,1,"tracking","Tracking","true").error);
         assert(!move(&c,0,"0.1").error);
         f.clock=.1;

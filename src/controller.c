@@ -246,40 +246,36 @@ static void aux_dispatch(dw_controller *c,const dw_alpaca_request *q,dw_alpaca_r
     } else if(!r->error && c->aux_cleanup_failed[index])provider_error(r,DW_HARDWARE_UNAVAILABLE,"Motor cleanup requires disconnect retry");
     else if(!r->error)action=3;
     pthread_mutex_unlock(&c->mutex);
-    int status=0,synchronous=0;
-    dw_alpaca_request operation=*q;
-    if(q->put && q->device==DW_TELESCOPE &&
-       (!strcmp(q->member,"slewtocoordinates") || !strcmp(q->member,"slewtotarget") || !strcmp(q->member,"slewtoaltaz"))) {
-        strcpy(operation.member,!strcmp(q->member,"slewtocoordinates")?"slewtocoordinatesasync":
-            !strcmp(q->member,"slewtotarget")?"slewtotargetasync":"slewtoaltazasync");synchronous=1;
-    }
+    int status=0;
     if(action==1)status=p.connect(p.context,q->device);
     else if(action==2)status=p.stop(p.context,q->device);
-    else if(action==3)p.request(p.context,&operation,r);
+    else if(action==3)p.request(p.context,q,r);
     if(action==1 || action==2) {
         pthread_mutex_lock(&c->mutex);
         c->native.connected[q->device]=action==1 && !status;c->aux_cleanup_failed[index]=status!=0;
         if(status)provider_error(r,DW_HARDWARE_UNAVAILABLE,"Motor provider operation failed; disconnect to retry cleanup");
         pthread_mutex_unlock(&c->mutex);
     }
-    pthread_mutex_unlock(&c->aux_mutex);
-    if(synchronous && action==3 && !r->error) {
-        /* Synchronous v3 compatibility waits outside both admission locks.
-         * Abort/disconnect and the feedback monitor must remain serviceable. */
-        dw_alpaca_request poll={.device=DW_TELESCOPE};strcpy(poll.member,"slewing");
+    if(c->pending_slew==r) {
+        /* Wait for this specific move. A later slew must never inherit the
+         * previous caller's timeout or determine its result. */
         double deadline=monotonic()+420;
-        for(;;) {
-            dw_alpaca_reply state;dw_controller_alpaca(c,&poll,&state);
-            if(state.error) {provider_error(r,state.error,state.message);break;}
-            if(!strcmp(state.value,"false"))break;
+        while(c->pending_slew==r) {
             if(monotonic()>deadline) {
-                dw_alpaca_request abort={.device=DW_TELESCOPE,.put=1};strcpy(abort.member,"abortslew");
-                dw_controller_alpaca(c,&abort,&state);
-                provider_error(r,DW_HARDWARE_UNAVAILABLE,"Synchronous slew deadline exceeded; halt requested");break;
+                c->pending_slew=NULL;
+                dw_alpaca_request abort={.device=DW_TELESCOPE,.put=1};
+                strcpy(abort.member,"abortslew");
+                dw_alpaca_reply state={0};
+                p.request(p.context,&abort,&state);
+                provider_error(r,DW_HARDWARE_UNAVAILABLE,state.error?state.message:"Synchronous slew deadline exceeded");
+                break;
             }
+            pthread_mutex_unlock(&c->aux_mutex);
             struct timespec delay={0,20000000};nanosleep(&delay,NULL);
+            pthread_mutex_lock(&c->aux_mutex);
         }
     }
+    pthread_mutex_unlock(&c->aux_mutex);
 }
 /* Disk I/O never owns the device admission or global state mutex. A separate
  * writer lock prevents concurrent site PUTs from losing each other's fields. */
