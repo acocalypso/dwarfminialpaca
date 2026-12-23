@@ -357,6 +357,16 @@ static void telescope(dw_native *s,const dw_alpaca_request *q,dw_alpaca_reply *r
         }}
         return;
     }
+    if(!q->put && s->backend!=DW_BACKEND_SIMULATED) {
+        if((!strcmp(m,"sitelatitude") && !s->site_lat_set) ||
+           (!strcmp(m,"sitelongitude") && !s->site_lon_set) ||
+           (!strcmp(m,"siteelevation") && !s->site_elevation_set)) {
+            fail(r,DW_INVALID_OPERATION,"Site property unset. Write this property before reading it");return;
+        }
+        if(!strcmp(m,"siderealtime") && !s->site_lon_set) {
+            fail(r,DW_VALUE_NOT_SET,"Set SiteLongitude before reading local sidereal time");return;
+        }
+    }
     double *field=NULL,low=0,high=0;
     if(!strcmp(m,"sitelatitude")) {field=&s->site_lat;low=-90;high=90;}
     else if(!strcmp(m,"sitelongitude")) {field=&s->site_lon;low=-180;high=180;}

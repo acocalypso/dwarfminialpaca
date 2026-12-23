@@ -130,7 +130,11 @@ closed-loop guiding.
 `--mini-mount-unrestricted` explicitly omits that envelope and requires validated
 directions. Neither option supplies absolute encoder calibration.
 
-Clients can set UTCDate, SiteLatitude, SiteLongitude and SiteElevation. UTC is an
+Clients can set UTCDate, SiteLatitude, SiteLongitude and SiteElevation.
+On the Mini each unset site property returns InvalidOperation (0x40B).
+Explicit zero values are valid. SiderealTime requires both UTC and longitude
+and returns ValueNotSet (0x402) if either is missing. The simulator retains
+its default zero site coordinates. UTC is an
 ISO8601 timestamp ending in Z. `--site-settings /absolute/path` enables persistent
 site settings. Optional `--time-server NUMERIC_IP` updates application UTC without
 changing the Linux clock. Until a client sets UTCDate or a time server supplies

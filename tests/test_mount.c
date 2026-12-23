@@ -72,6 +72,18 @@ static void check_motion(int scenario) {
     assert(!dw_mini_motor_set_unrestricted(m));
     if(scenario>=EQ_NORTH)assert(!dw_mini_motor_set_mode(m,scenario==EQ_SOUTH?-1:1));
     assert(!call(&c,DW_TELESCOPE,1,"connected","Connected","true").error);
+    if(scenario==RECONNECT) {
+        const char *fields[]={"sitelatitude","siteelevation","sitelongitude"};
+        assert(!call(&c,DW_TELESCOPE,1,"utcdate","UTCDate","2026-10-27T17:47:00Z").error);
+        for(unsigned i=0;i<3;i++) {
+            assert(call(&c,DW_TELESCOPE,0,fields[i],NULL,NULL).error==DW_INVALID_OPERATION);
+            assert(call(&c,DW_TELESCOPE,0,"siderealtime",NULL,NULL).error==DW_VALUE_NOT_SET);
+            assert(!call(&c,DW_TELESCOPE,1,fields[i],fields[i],"0").error);
+            dw_alpaca_reply zero=call(&c,DW_TELESCOPE,0,fields[i],NULL,NULL);
+            assert(!zero.error && !strcmp(zero.value,"0"));
+        }
+        assert(!call(&c,DW_TELESCOPE,0,"siderealtime",NULL,NULL).error);
+    }
     assert(!call(&c,DW_TELESCOPE,1,"sitelatitude","SiteLatitude","49").error);
     assert(!call(&c,DW_TELESCOPE,1,"sitelongitude","SiteLongitude","11").error);
     assert(!call(&c,DW_TELESCOPE,1,"utcdate","UTCDate","2026-10-27T17:47:00Z").error);
