@@ -54,6 +54,9 @@ the telescope.
 
 ## Install
 
+For an illustrated walkthrough from installing the kit to connecting each device in
+NINA, see the [hands-on guide](docs/HANDS-ON.md).
+
 Short version; the [installation guide](docs/INSTALL.md) explains the version
 ledger and every check.
 
@@ -122,6 +125,7 @@ on storage. See [docs/INSTALL.md](docs/INSTALL.md#return-to-stock--remove-the-ad
 
 | Document | Contents |
 | --- | --- |
+| [docs/HANDS-ON.md](docs/HANDS-ON.md) | Illustrated installation, web setup and NINA device connection |
 | [docs/INSTALL.md](docs/INSTALL.md) | Installation, version ledger, removal, recovery (shipped in the kit as `INSTALL.md`) |
 | [docs/FIRMWARE-1.1.5.19.md](docs/FIRMWARE-1.1.5.19.md) | Official 1.1.5.19 compared with 1.1.4.19, hashes, hardware results |
 | [docs/BUILD.md](docs/BUILD.md) | Building the kit step by step, and build reference |

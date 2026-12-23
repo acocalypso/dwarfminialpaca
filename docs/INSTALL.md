@@ -197,12 +197,12 @@ Inspect it first (`mini_recover.py diagnose` reports `inspect_ledger`).
 
 1. Verify that the Mini runs the official firmware of this kit
    (`package.json` `baseline`), with sufficient battery and stable power. Keep it idle and disconnect the DWARFLAB app and astronomy clients.
-   Use the Mini's actual LAN address. When testing USB networking, connect only
+   Replace the documentation-only address `192.0.2.10` in the example with the Mini's actual LAN address. When testing USB networking, connect only
    one Mini at a time: different units may share `10.10.10.1`.
 2. Extract the kit into a new directory. Preview the upload:
 
    ```sh
-   python stock_update.py upload --kit . --host 192.168.178.90 \
+   python stock_update.py upload --kit . --host 192.0.2.10 \
      --current-version 1.1.5.19 --new-version 1.1.5.20
    ```
 
