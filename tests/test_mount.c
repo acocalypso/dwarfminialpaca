@@ -59,7 +59,7 @@ static dw_alpaca_reply coordinates(dw_controller *c,const char *member,double a,
     dw_alpaca_reply r;dw_controller_alpaca(c,&q,&r);return r;
 }
 
-enum { RECONNECT,STOP_GOTO,CLOCK_JUMP,SITE_JUMP,TIMEOUT,NORMAL_STOP,FAILED_STOP,CASES };
+enum { RECONNECT,STOP_GOTO,CLOCK_JUMP,SITE_JUMP,TIMEOUT,NORMAL_STOP,FAILED_STOP,EQ_NORTH,EQ_SOUTH,EQ_STALL,CASES };
 static void check_motion(int scenario) {
     dw_controller c;
     assert(!dw_controller_init(&c,DW_BACKEND_UNAVAILABLE));
@@ -70,10 +70,30 @@ static void check_motion(int scenario) {
     f.model_motor=m;
     assert(!dw_mini_motor_set_directions(m,0,0));
     assert(!dw_mini_motor_set_unrestricted(m));
+    if(scenario>=EQ_NORTH)assert(!dw_mini_motor_set_mode(m,scenario==EQ_SOUTH?-1:1));
     assert(!call(&c,DW_TELESCOPE,1,"connected","Connected","true").error);
     assert(!call(&c,DW_TELESCOPE,1,"sitelatitude","SiteLatitude","49").error);
     assert(!call(&c,DW_TELESCOPE,1,"sitelongitude","SiteLongitude","11").error);
     assert(!call(&c,DW_TELESCOPE,1,"utcdate","UTCDate","2026-10-27T17:47:00Z").error);
+    if(scenario>=EQ_NORTH) {
+        assert(!call(&c,DW_TELESCOPE,1,"tracking","Tracking","true").error);
+        if(scenario==EQ_STALL) {
+            /* Regular service but the MCU never finishes its first step. */
+            for(int i=1;i<=50;i++) {
+                f.clock=i;
+                assert(!dw_mini_motor_service(m));
+            }
+            assert(f.runs==1 && !f.busy[1]);
+        } else {
+            f.clock=scenario==EQ_NORTH?120:4;
+            assert(!dw_mini_motor_service(m));
+            assert(!f.runs);
+        }
+        assert(!strcmp(call(&c,DW_TELESCOPE,0,"tracking",NULL,NULL).value,"false"));
+        assert(!dw_mini_motor_destroy(m));
+        assert(!dw_controller_destroy(&c));
+        return;
+    }
     assert(!coordinates(&c,"synctoaltaz",45,180).error);
 
     if(scenario==FAILED_STOP) {

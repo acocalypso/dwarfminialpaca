@@ -31,7 +31,7 @@ struct dw_mini_motor {
     uint32_t executed[2];
     double stop_until[2];
     double goto_deadline,goto_target[2],hold_ra,hold_dec;
-    double polar_epoch,polar_origin;
+    double polar_epoch,polar_origin,polar_last;
     int guiding;double guide_end,guide_deadline,guide_rate[2];
     guide_motion guide;
     int focus_motion,focus_owned,focus_fault,focus_limit,focus_position,focus_target,focus_direction;
@@ -252,7 +252,7 @@ static int sky_axes(dw_mini_motor *m,double ra,double dec,double lat,double lon,
     return isfinite(*a) && isfinite(*z)?0:-1;
 }
 static void polar_anchor(dw_mini_motor *m) {
-    m->polar_epoch=moment(m);m->polar_origin=m->model.position[0];
+    m->polar_last=m->polar_epoch=moment(m);m->polar_origin=m->model.position[0];
 }
 static int run_segment(dw_mini_motor *m,unsigned a,double delta,double rate,int kind) {
     /* Small corrections retain the original fine resolution. Coarse GoTo
@@ -408,12 +408,18 @@ int dw_mini_motor_service(dw_mini_motor *m) {
        !(m->owned[0] && m->kind[0]==MANUAL)) {
         /* Polar tracking is mechanical: it needs no solved sky reference.
          * Keep an accumulated target so quantization never loses sidereal time. */
-        double target=m->polar_origin+m->model.polar*(360.0/86164.0905)*(moment(m)-m->polar_epoch);
-        if(!isfinite(target) || fabs(target)>m->model.travel[0]) {
-            m->tracking=0;m->goto_failed=1;
+        double tick=moment(m),gap=tick-m->polar_last;
+        double target=m->polar_origin+m->model.polar*(360.0/86164.0905)*(tick-m->polar_epoch);
+        double delta=target-m->model.position[0];
+        m->polar_last=tick;
+        /* Three seconds is 60 missed monitor cycles. Bound accumulated
+         * error separately in case service continues but motion stalls. */
+        if(!isfinite(gap) || gap<0 || gap>=3 || !isfinite(delta) ||
+           fabs(delta)>max_tracking_step || fabs(target)>m->model.travel[0]) {
+            m->tracking=0;m->goto_failed=1;m->model.referenced=0;
+            tracking_log(m,"unsafe EQ tracking correction");
             if(m->owned[0] && m->kind[0]==TRACK)(void)stop_axis(m,0);
         } else if(!m->owned[0]) {
-            double delta=target-m->model.position[0];
             if(fabs(delta)>quantum && run_segment(m,0,delta,fabs(delta)/.1,TRACK))status=-1;
         }
     }

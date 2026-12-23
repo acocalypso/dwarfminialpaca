@@ -80,7 +80,10 @@ send a zero rate to end manual movement normally.
 
 Alt/Az tracking stops and clears the pointing reference if either axis needs
 more than 0.2 degrees of correction in one step, for example after a clock or
-site change or near the zenith. Check the time and site, then sync again.
+site change or near the zenith. EQ tracking uses the same correction limit
+and also stops after a gap of three seconds or more between tracking checks.
+A failed mount stop disables tracking and invalidates the reference. Verify
+the halt with `AbortSlew`. Check the time and site, then sync again.
 
 Manual AxisRates exposes 0.000140625?18 degrees/second. Larger coordinate
 slews request 18 degrees/second, using coarser microsteps to stay within the MCU
