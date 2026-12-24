@@ -27,15 +27,14 @@ time. Sibling project: DWARF 3 Alpaca (same approach and layout).
 
 The setup page shows the current mode, switches between **DWARFLAB app** and
 **Enable Alpaca**, and can scan and join Wi-Fi networks. Details:
-[docs/ALPACA.md](docs/ALPACA.md), open work: [docs/BACKLOG.md](docs/BACKLOG.md).
+[docs/ALPACA.md](docs/ALPACA.md).
 
 ## Requirements
 
 - A DWARF Mini on official firmware **1.1.4.19** or **1.1.5.19** (check in the
   DWARFLAB app), and the kit built for exactly that version. Do not use this on
   another firmware version, a DWARF II or a DWARF 3.
-  Both are verified on hardware; see
-  [docs/FIRMWARE-1.1.5.19.md](docs/FIRMWARE-1.1.5.19.md) for what changed in 1.1.5.19.
+  Both are verified on hardware.
 - To install: a computer with **Python 3.10+** on the same network as the Mini.
 - To build it yourself (optional): Linux or WSL (x86-64); see [docs/BUILD.md](docs/BUILD.md).
 
@@ -127,12 +126,10 @@ on storage. See [docs/INSTALL.md](docs/INSTALL.md#return-to-stock--remove-the-ad
 | --- | --- |
 | [docs/HANDS-ON.md](docs/HANDS-ON.md) | Illustrated installation, web setup and NINA device connection |
 | [docs/INSTALL.md](docs/INSTALL.md) | Installation, version ledger, removal, recovery (shipped in the kit as `INSTALL.md`) |
-| [docs/FIRMWARE-1.1.5.19.md](docs/FIRMWARE-1.1.5.19.md) | Official 1.1.5.19 compared with 1.1.4.19, hashes, hardware results |
 | [docs/BUILD.md](docs/BUILD.md) | Building the kit step by step, and build reference |
 | [docs/ALPACA.md](docs/ALPACA.md) | Alpaca device behaviour: camera, mount, filters, focuser, time/site |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Runtime and mode-controller design |
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Maintenance deployment on development units |
-| [docs/BACKLOG.md](docs/BACKLOG.md) | Remaining work |
 
 ## Developer quick reference
 
