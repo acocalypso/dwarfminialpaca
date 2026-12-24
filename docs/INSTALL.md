@@ -15,8 +15,7 @@ The registry is [tools/firmware_baselines.py](../tools/firmware_baselines.py);
 registry starts as `unverified`: its default kit restores the management page
 and keeps Alpaca switching disabled, and a kit built with
 `--allow-unverified-firmware` is a **hardware-validation kit** that enables it
-for testing. What changed in 1.1.5.19, and its hardware results, are in
-[FIRMWARE-1.1.5.19.md](FIRMWARE-1.1.5.19.md).
+for testing.
 
 ## Results on 1.1.4.19
 
@@ -170,8 +169,7 @@ The vendor HTTP upload path requires a numeric `newVersion` strictly greater
 than the **factory ledger** `/userdata/config/factory/firmware_version.json`,
 and Bilbo writes `newVersion` into that ledger even for an application-only
 package. This was verified on hardware for 1.1.4.19 and by decompiling both
-Bilbo builds for 1.1.5.19 (same check, same write-back; see
-[FIRMWARE-1.1.5.19.md](FIRMWARE-1.1.5.19.md#upload-handler-static-analysis)).
+Bilbo builds for 1.1.5.19 (same check, same write-back).
 The displayed application version can differ from the ledger after a custom
 update. The helper therefore requires an explicit `--current-version` and
 `--new-version`; it never guesses a release number or silently resets the ledger.
