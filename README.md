@@ -146,9 +146,7 @@ tools.
 
 ## Licensing
 
-GPL-3.0-or-later. See [LICENSE](LICENSE) and [NOTICE](NOTICE). Extracted from
-[DWARF Mini open firmware](https://github.com/acocalypso/dwarfcustomfirmware);
-this repository is the maintained source for Alpaca and its mode controller.
+GPL-3.0-or-later. See [LICENSE](LICENSE) and [NOTICE](NOTICE). This repository is the maintained source for Alpaca and its mode controller.
 The kit carries the unmodified official DWARFLAB firmware ZIP (needed to
 restore the vendor update cache); it keeps its own manufacturer and
 third-party licenses and is not covered by this project's license. DWARFLAB and
