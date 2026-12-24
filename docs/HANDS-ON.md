@@ -254,7 +254,7 @@ The following connections were verified during this walkthrough:
 | Absolute focuser (standard kit) | Connected; measured position visible |
 | Mount | Connected; manual controls visible, tracking stopped |
 
-This was a connection and metadata check, not an on-sky imaging run. No exposure, motor movement, filter change or Wi-Fi reconfiguration was performed for these screenshots. For prior hardware results and known limitations, see [FIRMWARE-1.1.5.19.md](FIRMWARE-1.1.5.19.md) and [ALPACA.md](ALPACA.md).
+This was a connection and metadata check, not an on-sky imaging run. No exposure, motor movement, filter change or Wi-Fi reconfiguration was performed for these screenshots. For device behavior and known limitations, see [ALPACA.md](ALPACA.md).
 
 For an actual imaging session, configure the equipment profile for the selected camera, optics (150 mm focal length for the telephoto camera, 6.7 mm for wide), site and mount geometry. Start with a short exposure from NINA to verify image retrieval and RAW debayering before attempting a sequence. Do not begin automated slews or autofocus until the individual functions have been checked on your own unit.
 
@@ -285,4 +285,4 @@ Substitute your Mini's IP and the matching version pair for your baseline. After
 | Alpaca has stopped working after an official update | Leave the official update in place. Check Device status and use the new matching verified kit when available. Do not downgrade. |
 | Mount connects but cannot slew to coordinates | Check the selected geometry, site and UTC, valid pointing sync and tracking requirements in [ALPACA.md](ALPACA.md#first-pointing-reference-in-nina). |
 
-Further reading: [Installation and recovery](INSTALL.md) · [Alpaca device behavior](ALPACA.md) · [Firmware 1.1.5.19 hardware results](FIRMWARE-1.1.5.19.md) · [Remaining work](BACKLOG.md).
+Further reading: [Installation and recovery](INSTALL.md) · [Alpaca device behavior](ALPACA.md).
