@@ -21,7 +21,7 @@ time. Sibling project: DWARF 3 Alpaca (same approach and layout).
 | --- | --- |
 | Camera 0: telephoto IMX662 | **Works.** RAW exposures, ImageBytes/JSON transfer, Bayer metadata, CPU temperature as sensor temperature. |
 | Camera 1: wide angle | Available as a second Alpaca camera. |
-| Telescope (mount) | **Manual control works in NINA** (directions checked on the device). Pointing sync, Alt/Az and EQ coordinate slews, tracking and pulse guiding (on-sky accuracy and EQ/TPPA not yet verified). |
+| Telescope (mount) | **Manual control works in NINA** (directions checked on the device). Pointing sync, Alt/Az and EQ coordinate slews, tracking and pulse guiding. EQ mode and NINA Three Point Polar Alignment (TPPA) tested on hardware. |
 | Filter wheel | Works (GPIO filter selection; optical Dark/Astro response checked). |
 | Focuser | Absolute focuser with motor position feedback in the standard kit; read-only in the `-focuser-readonly` kit. |
 
